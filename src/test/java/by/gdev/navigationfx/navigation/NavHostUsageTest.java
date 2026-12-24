@@ -185,12 +185,22 @@ class NavHostUsageTest {
 
     @Test
     void emptyHistoryShowsNothing() {
-        // Правило: очистка истории через clear() убирает экран без выброса исключений.
+        // Правило: clear() убирает экран из getChildren(), забывает его узел в кэше
+        // и позволяет открыть тот же маршрут заново новым экраном.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        MainRoute.Greeting greeting = new MainRoute.Greeting("Ann");
+        backStack.addLast(greeting);
+        Node beforeClear = shownNode(host);
 
         backStack.clear();
 
         assertTrue(host.getChildren().isEmpty());
+
+        backStack.addLast(greeting);
+
+        assertEquals(1, host.getChildren().size());
+        assertEquals(2, createdGreetingScreens.size());
+        assertNotSame(beforeClear, shownNode(host));
     }
 
     @Test
