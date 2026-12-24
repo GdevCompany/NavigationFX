@@ -2,7 +2,7 @@ package by.gdev.navigationfx;
 
 import javafx.collections.ObservableList;
 import javafx.scene.Node;
-import javafx.scene.layout.Pane;
+import javafx.scene.layout.StackPane;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -11,16 +11,20 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * Контейнер навигации для одного {@link Pane}: реестр маршрутов,
- * отображение одного активного {@link Node}, история для {@link NavController#navigateBack()}.
+ * Контейнер навигации одного уровня: реестр маршрутов, показ одного активного
+ * {@link Node}, история для {@link NavController#navigateBack()}.
  * <p>
- * Узлы создаются лениво через {@link NavEntry#nodeSupplier()} и переиспользуются
- * (идентификация по {@link Node#setUserData(Object)} = ключ маршрута).
+ * Хост — сам узел: наследник {@link StackPane}, который передают в
+ * {@link javafx.scene.Scene} или вкладывают в другой узел вместо того, чтобы
+ * отдавать ему контейнер извне. Узлы маршрутов создаются лениво через
+ * {@link NavEntry#nodeSupplier()}, переиспользуются (идентификация по
+ * {@link Node#setUserData(Object)} = ключ маршрута) и лежат в
+ * {@link #getChildren()} до конца жизни хоста.
  * <p>
  * История — множество различных {@link NavRoute}, а не список посещений: повторный
  * вход на тот же маршрут с равными аргументами её не удлиняет. От того, как
- * {@link NavArgs} реализуют равенство, зависит, схлопнется ли повтор или маршрут
- * разложится в стек; контракт аргументов описан в документации пакета.
+ * {@link NavArgs} реализуют равенство, зависит, схлопнётся ли повтор или маршрут
+ * разложится в стек; контракт аргументов описан в {@link NavArgs}.
  * <p>
  * Хост — единственный владелец {@code visible} и {@code managed} показанного
  * узла: {@link #navigateTo} включает их на входе и снимает с предыдущего узла,
@@ -28,10 +32,7 @@ import java.util.function.Supplier;
  * видимостью своего содержимого, обязан быть контейнером, а не этим содержимым,
  * иначе хост перезапишет его состояние при следующем входе на маршрут.
  */
-public class NavHost {
-
-    /** {@code Pane}, в котором хост держит и переключает узлы. */
-    private final Pane controlledPane;
+public class NavHost extends StackPane {
 
     /** Реестр «ключ маршрута → его фабрика узла». */
     private final Map<String, NavEntry> navRegistry = new HashMap<>();
@@ -56,12 +57,10 @@ public class NavHost {
      * только через {@link #create}.
      */
     private NavHost(
-            Pane controlledPane,
             NavRoute startPage,
             NavController navController,
             NavEntry... navEntryArray
     ) {
-        this.controlledPane = controlledPane;
         navController.setNavHost(this);
 
         for (NavEntry navEntry : navEntryArray) {
@@ -85,13 +84,11 @@ public class NavHost {
      * Создаёт хост и сразу выполняет переход на {@code startPage}.
      */
     public static NavHost create(
-            Pane controlledPane,
             NavRoute startPage,
             NavController navController,
             NavEntry... navEntryArray
     ) {
         return new NavHost(
-                controlledPane,
                 startPage,
                 navController,
                 navEntryArray
@@ -102,7 +99,6 @@ public class NavHost {
      * Создаёт хост; стартовый маршрут — первый элемент {@code navEntryArray}.
      */
     public static NavHost create(
-            Pane controlledPane,
             NavController navController,
             NavEntry... navEntryArray
     ) {
@@ -111,7 +107,6 @@ public class NavHost {
         }
 
         return new NavHost(
-                controlledPane,
                 new NavRoute(navEntryArray[0].key()),
                 navController,
                 navEntryArray
@@ -136,7 +131,7 @@ public class NavHost {
             throw new IllegalArgumentException("[NavHost] call not exists page key: " + key);
         }
 
-        ObservableList<Node> children = controlledPane.getChildren();
+        ObservableList<Node> children = getChildren();
         Optional<Node> optionalNode = children.stream()
                 .filter(node -> key.equals(node.getUserData()))
                 .findFirst();

@@ -13,7 +13,7 @@
 
 | Понятие | Определение | Чем представлено в данных |
 |---|---|---|
-| **Хост** (`NavHost`) | Владелец ровно одного контейнера: таблица маршрутов + показ одного узла + история своего уровня | `controlledPane`, `navRegistry`, `backStack` |
+| **Хост** (`NavHost`) | Владелец ровно одного контейнера: таблица маршрутов + показ одного узла + история своего уровня | сам узел (`NavHost extends StackPane`), `navRegistry`, `backStack` |
 | **Уровень навигации** (граф) | Один хост со своей историей. В приложении их несколько, вложенных друг в друга | корневой хост (`ShellModule`), отдельный хост внутри второго экрана |
 | **Маршрут** (`NavRoute`) | Значение «куда»: ключ + аргументы. Value-объект, а не ссылка | `record NavRoute(String key, NavArgs args)` |
 | **Запись реестра** (`NavEntry`) | Объявление «этот ключ здесь живёт»: ключ + ленивая фабрика UI | `record NavEntry(String key, Supplier<Node>)` |
@@ -35,8 +35,9 @@
 
 Правило: сколько в UI независимых стеков «назад», столько и хостов. Табы с
 общей историей внутри экрана не входят в общий стек с внешним экраном. В
-Jetpack Compose это `nested navigation graph`, здесь — второй
-`NavHost.create(...)` над собственной `StackPane`.
+Jetpack Compose это `nested navigation graph`, здесь — второй `NavHost`,
+вложенный в дерево первого (хост сам является `StackPane`, поэтому его можно
+показать как узел маршрута или положить в любой контейнер экрана).
 
 Следствие: «назад» — операция **уровня**, а не приложения. Кто именно вызывает
 `navigateBack()` и чей стек при этом снимается, решает сборщик графа, но не
@@ -54,7 +55,7 @@ Jetpack Compose это `nested navigation graph`, здесь — второй
 ### 1.3 Ленивая фабрика + переиспользование узла
 
 `Supplier<Node>` означает: экран не создан, пока на него не вошли. Созданный
-узел остаётся в `children` контейнера и переключается через
+узел остаётся в `getChildren()` хоста и переключается через
 `setVisible(false)` / `setManaged(false)` и `toFront()`.
 
 Размен: состояние экрана (поля, скролл, фокус) сохраняется бесплатно, но
@@ -203,7 +204,7 @@ app/di/                     ADAPTER: реализует порты вертик�
 
 | Концепция здесь | Аналог в Jetpack |
 |---|---|
-| `NavHost.create(pane, start, controller, entries…)` | `NavHost(navController, startDestination) { … }` |
+| `NavHost.create(start, controller, entries…)` | `NavHost(navController, startDestination) { … }` |
 | `NavEntry(key, Supplier<Node>)` | `composable("route") { Screen() }` |
 | `LinkedHashSet<NavRoute>` как история | стек `NavBackStackEntry` в `NavController` |
 | `ParameterizedNavigate.setValues(args)` | `backStackEntry.toRoute<T>()` / `savedStateHandle` |
@@ -285,13 +286,15 @@ DetailsScreenNavigation detailsNavigation(
 
 ```java
 // app/di — уровень собирается из записей, принесённых фичами
-NavHost.create(
-        rootGraph.contentHost(),
+NavHost host = NavHost.create(
         rootGraph.controller(),
         homeEntry,
         detailsEntry,
         reviewEntry
 );
+
+// хост — сам узел: корень сцены или слот экрана-оболочки (для вложенного уровня)
+rootGraph.attachHost(host);
 ```
 
 `ReviewArgs` при этом объявлен в `shared/navigation`, потому что его пишет

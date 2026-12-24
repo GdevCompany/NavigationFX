@@ -3,7 +3,6 @@ package by.gdev.navigationfx;
 import by.gdev.navigationfx.NavHost.NavEntry;
 import by.gdev.navigationfx.NavHost.ParameterizedNavigate;
 import javafx.scene.Node;
-import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,13 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  */
 class NavBackStackTest {
 
-    private Pane hostPane;
+    private NavHost host;
     private NavController controller;
     private GreetingScreen greetingScreen;
 
     @BeforeEach
     void setUp() {
-        hostPane = new Pane();
         controller = new NavController();
         greetingScreen = new GreetingScreen();
     }
@@ -44,7 +42,7 @@ class NavBackStackTest {
 
     /** Узел маршрута по его ключу — так же его ищет сам {@link NavHost} (через {@code userData}). */
     private Node nodeOf(String key) {
-        return hostPane.getChildren().stream()
+        return host.getChildren().stream()
                 .filter(node -> key.equals(node.getUserData()))
                 .findFirst()
                 .orElseThrow();
@@ -55,7 +53,7 @@ class NavBackStackTest {
         // Правило: повторный вход на тот же маршрут с равными аргументами историю
         // не удлиняет — из plain→greeting→plain→greeting один «назад» возвращается
         // в plain, а второй уже не меняет ничего.
-        NavHost.create(hostPane, controller, entries());
+        host = NavHost.create(controller, entries());
         controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
         controller.navigateTo(new NavRoute("plain"));
         controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
@@ -74,7 +72,7 @@ class NavBackStackTest {
         // Правило: addLast переносит уже присутствующий маршрут в конец, поэтому
         // getCurrentNavEntryKey всегда равен показанному экрану, а «назад» после
         // plain→greeting→plain ведёт в greeting, а не в plain.
-        NavHost.create(hostPane, controller, entries());
+        host = NavHost.create(controller, entries());
         controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
         controller.navigateTo(new NavRoute("plain"));
 
@@ -89,8 +87,7 @@ class NavBackStackTest {
         // Правило: тот же экран с другими аргументами — другая запись истории:
         // входы стекаются, а «назад» снимает верхний и возвращает нижний вместе
         // с его аргументами — страница при этом остаётся одна.
-        NavHost.create(
-                hostPane,
+        host = NavHost.create(
                 new NavRoute("greeting", new Greeting("Ann")),
                 controller,
                 entries()
@@ -104,7 +101,7 @@ class NavBackStackTest {
         assertEquals(new Greeting("Ann"), greetingScreen.lastArgs);
         assertEquals(3, greetingScreen.setValuesCalls);
         assertSame(greetingScreen, nodeOf("greeting"));
-        assertEquals(1, hostPane.getChildren().size());
+        assertEquals(1, host.getChildren().size());
     }
 
     @Test
@@ -125,7 +122,7 @@ class NavBackStackTest {
         // Нюанс-ловушка: реализация NavArgs без equals/hashCode по значениям не
         // падает — история молча вырождается в список посещений, и одинаковые
         // данные в двух экземплярах закрываются двумя «назад» вместо одного.
-        NavHost.create(hostPane, controller, entries());
+        host = NavHost.create(controller, entries());
         controller.navigateTo(new NavRoute("detail", new IdentityArgs("x")));
         controller.navigateTo(new NavRoute("plain"));
         controller.navigateTo(new NavRoute("detail", new IdentityArgs("x")));
