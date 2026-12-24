@@ -21,8 +21,9 @@ import java.util.Set;
  * передаётся как источник данных. У библиотеки нет отдельных методов вроде {@code navigate()} или {@code pop()}:
  * вы управляете навигацией напрямую через список ({@code addLast}, {@code removeLast}, {@code setAll} и т. д.).
  * <p>
- * Экраны создаются лениво через {@link NavEntry#nodeFactory()} и кэшируются, пока их маршрут лежит в истории.
- * Кэш привязан к <b>ссылке на конкретный объект</b> маршрута, а не к его классу или {@code equals()}:
+ * Экраны создаются только в момент показа (лениво) через {@link NavEntry#nodeFactory()} и сохраняются в кэше,
+ * пока их маршрут лежит в истории. Кэш привязан к <b>ссылке на конкретный объект</b> маршрута, а не к его классу
+ * или {@code equals()}:
  * <ul>
  *     <li>Два разных объекта с одинаковыми значениями полей — это два независимых экрана со своим состоянием.</li>
  *     <li>Один и тот же объект, добавленный в список дважды, ссылается на один и тот же экземпляр экрана.</li>
@@ -34,11 +35,11 @@ import java.util.Set;
  * В {@link #getChildren()} хоста всегда находится только один активный узел ({@code getChildren().setAll(top)}).
  * Хост не изменяет свойства {@code visible} и {@code managed} отображаемого экрана.
  * <p>
- * При создании хост проверяет полноту конфигурации (fail-fast): маршруты уровня должны быть листами
- * одной {@code sealed}-иерархии, и если для какого-то из них не передан {@link NavEntry}, конструктор
- * сразу выбросит {@link IllegalStateException}. Иерархии без общего {@code sealed}-предка по умолчанию
- * тоже запрещены — такой уровень собирается конструктором
- * {@link #NavHost(boolean, ObservableList, NavEntry[])} с {@code sealedRoutesRequired = false}.
+ * При создании хост сразу проверяет корректность конфигурации (принцип fail-fast). Маршруты уровня
+ * объединяются в один {@code sealed interface}; без общего {@code sealed}-предка конструктор выбрасывает
+ * {@link IllegalStateException}. Если для какого-то экрана {@link NavEntry} не передан, конструктор
+ * тоже падает сразу, а не при нажатии кнопки пользователем. Уровень с открытой иерархией создаётся
+ * конструктором {@link #NavHost(boolean, ObservableList, NavEntry[])} с параметром {@code sealedRoutesRequired = false}.
  *
  * @param <R> базовый тип маршрутов этого уровня навигации
  */
@@ -70,13 +71,13 @@ public class NavHost<R extends NavRoute> extends StackPane {
     private R currentRoute = null;
 
     /**
-     * Регистрирует записи экранов, проверяет корректность графа, подписывается на историю
+     * Регистрирует правила экранов, проверяет их полноту, подписывается на историю
      * и сразу отображает её последний элемент.
      *
      * <p>Требует {@code sealed}-иерархию маршрутов уровня: если у зарегистрированных
-     * классов нет общего {@code sealed}-предка, полноту реестра проверить нечем, и это
-     * считается ошибкой сборки графа. Открытый уровень собирается конструктором
-     * {@link #NavHost(boolean, ObservableList, NavEntry[])}.
+     * классов нет общего {@code sealed}-предка, полноту реестра проверить невозможно, и это
+     * считается ошибкой создания {@code NavHost}. Уровень с открытой иерархией создаётся
+     * конструктором {@link #NavHost(boolean, ObservableList, NavEntry[])}.
      *
      * @param backStack     список истории переходов (первый элемент — стартовый экран, последний — текущий)
      * @param navEntryArray правила создания экранов для всех маршрутов этого уровня
@@ -94,7 +95,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Тот же сбор графа с выбором строгости проверки {@code sealed}.
+     * Создаёт {@code NavHost} с выбором строгости проверки {@code sealed}-иерархии.
      *
      * @param sealedRoutesRequired     {@code true} — отсутствие общего {@code sealed}-предка
      *                                 у маршрутов уровня считается ошибкой; {@code false} —
@@ -105,7 +106,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
      * @param navEntryArray            правила создания экранов для всех маршрутов этого уровня
      * @throws IllegalArgumentException если передана {@code null}-запись, обнаружены дубликаты для одного класса
      *                                  маршрута или в стартовой истории есть незарегистрированный маршрут
-     * @throws IllegalStateException    если записи требуют {@code sealed}-иерархии, а общего предка у
+     * @throws IllegalStateException    если требуется {@code sealed}-иерархия, а общего предка у
      *                                  маршрутов нет, либо если в {@code sealed}-иерархии есть экран
      *                                  без {@link NavEntry}
      */
@@ -203,7 +204,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Создаёт UI-узел с помощью фабрики из записи реестра.
+     * Создаёт UI-узел с помощью функции из записи реестра.
      */
     @SuppressWarnings("unchecked")
     private Node buildNode(NavEntry<?> navEntry, R navRoute) {
@@ -236,7 +237,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
      * <p>Пустой реестр не проверяется: {@code sealed}-предка искать не у чего, а незарегистрированный
      * маршрут в стартовой истории заметит {@link #validateHistory()}.
      *
-     * @param sealedRoutesRequired {@code false} — открытый уровень разрешён, проверка полноты
+     * @param sealedRoutesRequired {@code false} — открытая иерархия разрешена, проверка полноты
      *                             выполняется только при наличии общего {@code sealed}-предка
      * @throws IllegalStateException если общего {@code sealed}-предка нет, а строгость требовалась,
      *                               либо если один из экранов {@code sealed}-иерархии забыли зарегистрировать

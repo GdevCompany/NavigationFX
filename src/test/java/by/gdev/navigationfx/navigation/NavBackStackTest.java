@@ -17,14 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 /**
  * Тесты поведения списка истории ({@link ObservableList}), которым управляет приложение:
  * список записывает каждое посещение, а не только уникальные маршруты. Режим
- * «один экземпляр экрана на одинаковые данные» реализуется на стороне вызова,
- * а не внутри {@link NavHost}.
+ * «не открывать повторно, если экран с такими же данными уже есть в истории»
+ * реализуется в коде приложения перед добавлением в список, а не внутри {@link NavHost}.
  *
  * <p>Проверяемое правило указано в комментарии внутри каждого теста.
  */
 class NavBackStackTest {
 
-    /** Маршруты тестового уровня: без параметров, с именем и с идентификатором вкладки. */
+    /** Маршруты тестового уровня: без параметров, с именем и с идентификатором. */
     sealed interface StackRoute extends NavRoute {
 
         /** Экран без параметров. */
@@ -66,10 +66,10 @@ class NavBackStackTest {
     }
 
     /**
-     * Пример политики «один экземпляр экрана»: повторный переход с теми же данными не добавляется в историю.
+     * Пример режима «один экземпляр экрана»: повторный переход с теми же данными не добавляется в историю.
      *
-     * <p>{@link NavHost} не выполняет эту проверку сам — приложением управляет список, поэтому решение
-     * о дедупликации принимается в месте вызова.
+     * <p>{@link NavHost} не выполняет эту проверку сам — историей управляет приложение, поэтому решение
+     * о защите от дубликатов принимается в коде, который вызывает переход.
      */
     private static void openSingleTop(ObservableList<StackRoute> backStack, StackRoute navRoute) {
         if (!backStack.contains(navRoute)) {
@@ -87,8 +87,9 @@ class NavBackStackTest {
 
     @Test
     void listHistoryRecordsEveryVisit() {
-        // Правило: история — это список, а не множество. Три перехода с одинаковыми данными
-        // добавляют три записи, и для возврата на стартовый экран нужно трижды вызвать removeLast().
+        // Правило: история — это обычный список, а не множество уникальных элементов.
+        // Три перехода с одинаковыми данными добавляют три записи, и для возврата
+        // на стартовый экран нужно трижды вызвать removeLast().
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         backStack.addLast(new StackRoute.Greeting("Ann"));
@@ -104,8 +105,8 @@ class NavBackStackTest {
 
     @Test
     void appSideDedupKeepsOneRecordPerValue() {
-        // Правило: режим дедупликации по значениям (singleTop) реализуется одной проверкой
-        // на стороне вызова, если приложение не хочет плодить одинаковые экраны.
+        // Правило: защиту от дубликатов по значениям (singleTop) легко сделать одной
+        // проверкой перед addLast(), если приложению не нужно открывать одинаковые экраны.
         NavHost<StackRoute> host = createHost();
         openSingleTop(backStack, new StackRoute.Greeting("Ann"));
         openSingleTop(backStack, new StackRoute.Plain());
@@ -120,8 +121,8 @@ class NavBackStackTest {
 
     @Test
     void replaceTopKeepsDepthAndShowsANewScreen() {
-        // Правило: замена верхнего элемента (set) сохраняет глубину истории, но создаёт
-        // новый UI-узел, так как экземпляр маршрута изменился.
+        // Правило: замена текущего экрана через set() сохраняет длину истории, но создаёт
+        // новый UI-узел, так как объект маршрута заменён на новый.
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         Node before = shownNode(host);
@@ -135,8 +136,8 @@ class NavBackStackTest {
 
     @Test
     void setAllJumpsToStartWithoutTouchingTheMiddle() {
-        // Правило: setAll заменяет весь список за одну операцию, поэтому рендерер
-        // сразу строит только новый верхний экран, пропуская промежуточные элементы.
+        // Правило: setAll() заменяет весь список за один шаг, поэтому рендерер
+        // сразу строит только новый текущий экран и не создаёт промежуточные.
         NavHost<StackRoute> host = createHost();
 
         backStack.setAll(new StackRoute.Plain(), new StackRoute.Greeting("Ann"), new StackRoute.Detail("1"));
@@ -150,7 +151,7 @@ class NavBackStackTest {
     @Test
     void mutatingTheMiddleLeavesTheShownScreenAlone() {
         // Правило: отображается всегда последний элемент списка; удаление записи из середины
-        // укорачивает историю, но не затрагивает текущий экран.
+        // сокращает историю, но не перерисовывает и не пересоздаёт текущий экран.
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         backStack.addLast(new StackRoute.Detail("1"));

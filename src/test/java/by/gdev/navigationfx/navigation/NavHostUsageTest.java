@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Тесты основных сценариев работы {@link NavHost}: управление историей через список приложения,
  * создание узла на каждый экземпляр маршрута, сохранение состояния при возврате назад,
- * независимость нескольких графов навигации, освобождение ресурсов и проверка ошибок при старте.
+ * независимость нескольких уровней навигации, освобождение ресурсов и проверка ошибок при старте.
  *
  * <p>Проверяемое правило указано в комментарии внутри каждого теста.
  */
@@ -108,7 +108,7 @@ class NavHostUsageTest {
     @Test
     void constructorShowsTheLastRouteOfTheHistory() {
         // Правило: сразу после создания NavHost отображает последний маршрут из списка,
-        // даже без добавления в окно Scene.
+        // даже если сам контейнер ещё не добавлен в окно (Scene).
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         assertEquals(1, host.getChildren().size());
@@ -118,7 +118,7 @@ class NavHostUsageTest {
 
     @Test
     void addLastOpensANewScreenBuiltFromTheRoute() {
-        // Правило: вызов addLast открывает новый экран и передаёт ему параметры из маршрута.
+        // Правило: вызов addLast() открывает новый экран и передаёт ему параметры из маршрута.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         backStack.addLast(new MainRoute.Greeting("Ann"));
@@ -130,7 +130,7 @@ class NavHostUsageTest {
 
     @Test
     void removeLastClosesTheScreenAndShowsThePreviousOne() {
-        // Правило: вызов removeLast закрывает текущий экран и возвращает предыдущий из истории.
+        // Правило: вызов removeLast() закрывает текущий экран и возвращает предыдущий из истории.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         backStack.addLast(new MainRoute.Greeting("Ann"));
 
@@ -185,7 +185,7 @@ class NavHostUsageTest {
 
     @Test
     void emptyHistoryShowsNothing() {
-        // Правило: очистка истории (clear) очищает экран без выброса исключений.
+        // Правило: очистка истории через clear() убирает экран без выброса исключений.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         backStack.clear();
@@ -195,7 +195,7 @@ class NavHostUsageTest {
 
     @Test
     void hostDoesNotTouchScreenVisibility() {
-        // Правило: NavHost управляет только составом getChildren() и не изменяет свойства
+        // Правило: NavHost управляет только составом getChildren() и не трогает свойства
         // visible и managed у самих экранов.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         Node plainNode = shownNode(host);
@@ -239,9 +239,9 @@ class NavHostUsageTest {
 
     @Test
     void graphAssemblyErrorsFailLoudly() {
-        // Правило: ошибки конфигурации обнаруживаются сразу в конструкторе NavHost.
+        // Правило: ошибки конфигурации обнаруживаются сразу при создании NavHost.
         // 1. В стартовой истории есть маршрут, для которого не передан NavEntry.
-        // Уровень открыт (sealed-предка нет), поэтому он собран с sealedRoutesRequired = false —
+        // Уровень открыт (sealed-предка нет), поэтому передаём sealedRoutesRequired = false —
         // иначе конструктор сначала потребовал бы sealed-иерархию.
         ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         assertThrows(
@@ -283,7 +283,7 @@ class NavHostUsageTest {
                 )
         );
 
-        // Когда зарегистрированы все реализации sealed-интерфейса, граф собирается успешно.
+        // Когда зарегистрированы все реализации sealed-интерфейса, NavHost создаётся без ошибки.
         NavHost<PartialRoute> completeHost = new NavHost<>(
                 FXCollections.observableArrayList(new PartialRoute.One()),
                 new NavEntry<PartialRoute.One>(route -> new StackPane()) { },
@@ -296,7 +296,7 @@ class NavHostUsageTest {
     @Test
     void openRouteHierarchyNeedsAnExplicitOptOut() {
         // Правило: по умолчанию уровень обязан быть sealed-иерархией — без общего предка
-        // полноту реестра проверить нечем, и открытая иерархия считается ошибкой сборки.
+        // полноту реестра проверить невозможно, поэтому открытая иерархия вызывает ошибку при старте.
         assertThrows(
                 IllegalStateException.class,
                 () -> new NavHost<>(
@@ -305,7 +305,7 @@ class NavHostUsageTest {
                 )
         );
 
-        // Явный отказ от строгости собирает тот же граф.
+        // Явный отказ от проверки через sealedRoutesRequired = false создаёт тот же уровень.
         NavHost<ForeignRoute> openHost = new NavHost<>(
                 false,
                 FXCollections.observableArrayList(new ForeignRoute()),
@@ -317,11 +317,10 @@ class NavHostUsageTest {
 
     @Test
     void routeWithoutEntryFailsOnlyInLogAfterAssembly() {
-        // Правило: после сборки ошибка «для маршрута нет записи» выполняется в слушателе
-        // списка. JavaFX печатает исключения слушателей в stderr и не передаёт их
-        // вызывающему, поэтому addLast возвращается нормально, история растёт, а показ
-        // остаётся прежним. Проверяется открытый уровень: sealed-граф такой ошибки
-        // не допускает ещё на конструкторе.
+        // Правило: после запуска ошибка «для маршрута нет записи» возникает внутри слушателя списка.
+        // JavaFX выводит её в консоль ошибок (stderr), но не передаёт в вызывающий код:
+        // addLast() завершается без исключения, история растёт, а показывается прежний экран.
+        // Иерархия открыта (false), потому что sealed-иерархия такой ошибки не допускает.
         ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         NavHost<NavRoute> host = new NavHost<>(
                 false,
@@ -338,9 +337,9 @@ class NavHostUsageTest {
 
     @Test
     void nullAddedAfterAssemblyStaysSilentAndLeavesGetLastEmpty() {
-        // Правило: null, добавленный в историю после сборки, тоже не долетает до
-        // вызывающего — и список остаётся с null на вершине, то есть читатель
-        // backStack.getLast() получает не-маршрут вместо ошибки.
+        // Правило: если добавить null после запуска, исключение тоже не дойдёт до вызывающего кода.
+        // Последним элементом истории при этом станет null — вызов backStack.getLast()
+        // вернёт null вместо маршрута, а показываемый экран не изменится.
         ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         NavHost<NavRoute> host = new NavHost<>(
                 false,
