@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -311,6 +313,46 @@ class NavHostUsageTest {
         );
 
         assertEquals(1, openHost.getChildren().size());
+    }
+
+    @Test
+    void routeWithoutEntryFailsOnlyInLogAfterAssembly() {
+        // Правило: после сборки ошибка «для маршрута нет записи» выполняется в слушателе
+        // списка. JavaFX печатает исключения слушателей в stderr и не передаёт их
+        // вызывающему, поэтому addLast возвращается нормально, история растёт, а показ
+        // остаётся прежним. Проверяется открытый уровень: sealed-граф такой ошибки
+        // не допускает ещё на конструкторе.
+        ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
+        NavHost<NavRoute> host = new NavHost<>(
+                false,
+                history,
+                new NavEntry<ForeignRoute>(route -> new PlainScreen()) { }
+        );
+        Node shown = shownNode(host);
+
+        assertDoesNotThrow(() -> history.addLast(new OtherRoute()));
+
+        assertEquals(2, history.size());
+        assertSame(shown, shownNode(host));
+    }
+
+    @Test
+    void nullAddedAfterAssemblyStaysSilentAndLeavesGetLastEmpty() {
+        // Правило: null, добавленный в историю после сборки, тоже не долетает до
+        // вызывающего — и список остаётся с null на вершине, то есть читатель
+        // backStack.getLast() получает не-маршрут вместо ошибки.
+        ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
+        NavHost<NavRoute> host = new NavHost<>(
+                false,
+                history,
+                new NavEntry<ForeignRoute>(route -> new PlainScreen()) { }
+        );
+        Node shown = shownNode(host);
+
+        assertDoesNotThrow(() -> history.addLast(null));
+
+        assertNull(history.getLast());
+        assertSame(shown, shownNode(host));
     }
 
     @Test

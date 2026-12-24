@@ -218,7 +218,7 @@ new NavHost<>(
 
 ### Что происходит при изменении списка после сборки
 
-`NavHost` перерисовывается из слушателя `backStack`, а JavaFX **не передаёт исключения слушателей** вызывающему коду: стек-трейс попадает в `stderr`, мутация списка остаётся в силе, а на экране продолжает показываться предыдущий узел. Замерено на этом проекте:
+`NavHost` перерисовывается из слушателя `backStack`, а JavaFX **не передаёт исключения слушателей** вызывающему коду: стек-трейс попадает в `stderr`, мутация списка остаётся в силе, а на экране продолжает показываться предыдущий узел. Это закреплено тестами `NavHostUsageTest.routeWithoutEntryFailsOnlyInLogAfterAssembly` и `NavHostUsageTest.nullAddedAfterAssemblyStaysSilentAndLeavesGetLastEmpty`; замеры на этом проекте:
 
 ```java
 history.addLast(new UnknownRoute());
