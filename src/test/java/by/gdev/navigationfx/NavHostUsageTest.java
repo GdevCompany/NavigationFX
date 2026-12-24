@@ -18,23 +18,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Как пользоваться навигацией: сборка реестра по классам маршрутов, ленивое
  * создание узлов, переиспользование узла по значению маршрута, принадлежность
- * видимости хосту, шаг назад, независимость двух хостов и ошибки контракта.
+ * видимости хосту, шаг назад, независимость двух хостов, полнота sealed-уровня и
+ * ошибки контракта.
  *
  * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
  */
 class NavHostUsageTest {
 
-    /** Маршруты уровня: два экрана без данных и один с данными. */
+    /** Маршруты уровня: экран без данных и экран с данными. */
     sealed interface MainRoute extends NavRoute {
 
         /** Экран без данных. */
         record Plain() implements MainRoute { }
 
-        /** Экран, который в этих тестах нигде не регистрируется. */
-        record Unregistered() implements MainRoute { }
-
         /** Экран с данными. */
         record Greeting(String name) implements MainRoute { }
+    }
+
+    /**
+     * Маршрут вне {@code sealed}-иерархии уровня — чужой экран или забытый адрес:
+     * записи для него нет, и проверить это можно только при переходе.
+     */
+    record UnregisteredRoute() implements NavRoute { }
+
+    /** Уровень, в котором один экран не внесён в реестр. */
+    sealed interface PartialRoute extends NavRoute {
+
+        /** Экран с записью. */
+        record One() implements PartialRoute { }
+
+        /** Экран без записи — про него и должен сообщить fail-fast. */
+        record Forgotten() implements PartialRoute { }
     }
 
     /** Экран без данных — один узел на единственное значение маршрута. */
@@ -208,11 +222,11 @@ class NavHostUsageTest {
         // молчаливое поведение.
         host = NavHost.create(new MainRoute.Plain(), controller, entries());
 
-        // Переход на маршрут, для которого в реестре нет записи (в том же классе
-        // маршрутов уровня — незарегистрированный экран).
+        // Переход на маршрут, для которого в реестре нет записи (вне sealed-иерархии
+        // уровня — проверить это можно только при переходе).
         assertThrows(
                 IllegalArgumentException.class,
-                () -> controller.navigateTo(new MainRoute.Unregistered())
+                () -> controller.navigateTo(new UnregisteredRoute())
         );
         // Стартовый маршрут без записи реестра — открывать нечего.
         assertThrows(
@@ -239,5 +253,32 @@ class NavHostUsageTest {
                         null
                 )
         );
+    }
+
+    @Test
+    void sealedLevelWithAForgottenScreenFailsAtAssembly() {
+        // Правило: список экранов sealed-уровня известен заранее, поэтому отсутствие
+        // записи для одного из них — IllegalStateException при сборке графа, а не
+        // первый клик пользователя.
+        assertThrows(
+                IllegalStateException.class,
+                () -> NavHost.create(
+                        new PartialRoute.One(),
+                        new NavController(),
+                        new NavEntry<PartialRoute.One>(route -> new StackPane()) { }
+                )
+        );
+
+        // Тот же уровень, но с полной росписью, собирается — проверка не мешает.
+        NavController sealedController = new NavController();
+        host = NavHost.create(
+                new PartialRoute.One(),
+                sealedController,
+                new NavEntry<PartialRoute.One>(route -> new StackPane()) { },
+                new NavEntry<PartialRoute.Forgotten>(route -> new StackPane()) { }
+        );
+
+        assertEquals(new PartialRoute.One(), sealedController.getCurrentRoute());
+        assertEquals(1, host.getChildren().size());
     }
 }

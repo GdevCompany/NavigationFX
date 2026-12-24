@@ -6,6 +6,8 @@ import javafx.scene.layout.StackPane;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * Контейнер навигации одного уровня: реестр маршрутов, показ одного активного
@@ -21,6 +23,10 @@ import java.util.Map;
  * переиспользование узла, поэтому режим истории выбирает класс маршрута:
  * {@code record} из неизменяемых компонентов — «тот же экран», класс без
  * {@code equals} по значениям — «новое посещение» на каждый вход.
+ * <p>
+ * Реестр проверяется на полноту при сборке графа: если маршруты уровня объединены в
+ * {@code sealed}-иерархию, отсутствие записи для одного из его экранов — это
+ * {@link IllegalStateException} в конструкторе, а не первый вход пользователя.
  * <p>
  * Хост — единственный владелец {@code visible} и {@code managed} показанного узла:
  * {@link #navigateTo} включает их на входе и снимает с предыдущего узла, сам узел из
@@ -86,7 +92,129 @@ public class NavHost extends StackPane {
             }
         }
 
+        validateSealedCoverage();
+
         navigateTo(startPage);
+    }
+
+    /**
+     * Проверяет реестр на полноту ещё до первого перехода: если маршруты уровня
+     * объединены в {@code sealed}-иерархию, для каждого её конечного экрана должна
+     * найтись запись.
+     *
+     * <p>Без этого экрана не хватает молча — ошибка всплывает при первом входе на
+     * забытый маршрут. С {@code sealed} список экранов известен из
+     * {@link Class#getPermittedSubclasses()}, поэтому забытая запись — ошибка сборки
+     * графа, а не ранний клик пользователя.
+     *
+     * @throws IllegalStateException если для какого-то конечного маршрута
+     *                               {@code sealed}-иерархии записи нет
+     */
+    private void validateSealedCoverage() {
+        findCommonSealedRoot(navRegistry.keySet())
+                .ifPresent(sealedRoot -> validateSealedLeaves(sealedRoot, navRegistry.keySet()));
+    }
+
+    /**
+     * Находит ближайший общий {@code sealed}-предок зарегистрированных маршрутов.
+     *
+     * <p>Для каждого класса собираются его {@code sealed}-предки от частного к общему,
+     * после чего берётся пересечение: первым в нём окажется самый близкий общий уровень.
+     * Он и проверяется, чтобы вложенный граф не тянул за собой экраны чужого уровня.
+     *
+     * @param routeClasses классы маршрутов, для которых в реестре есть записи
+     * @return ближайший общий {@code sealed}-предок или {@link Optional#empty()}, если
+     *         маршруты реализуют {@link NavRoute} напрямую и общей {@code sealed}-ветки нет
+     */
+    private Optional<Class<?>> findCommonSealedRoot(Set<Class<? extends NavRoute>> routeClasses) {
+        Set<Class<?>> commonSealedAncestors = null;
+
+        for (Class<? extends NavRoute> routeClass : routeClasses) {
+            Set<Class<?>> sealedAncestors = collectSealedAncestors(routeClass);
+            if (commonSealedAncestors == null) {
+                // LinkedHashSet держит порядок «от частного к общему», поэтому первый
+                // элемент пересечения — и есть ближайший общий уровень.
+                commonSealedAncestors = new LinkedHashSet<>(sealedAncestors);
+            } else {
+                commonSealedAncestors.retainAll(sealedAncestors);
+            }
+        }
+
+        if (commonSealedAncestors == null || commonSealedAncestors.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(commonSealedAncestors.iterator().next());
+    }
+
+    /**
+     * Собирает {@code sealed}-предки маршрута: superclass-ы в границах
+     * {@link NavRoute} и рекурсивно реализованные интерфейсы той же ветки.
+     *
+     * <p>Сторонние интерфейсы (вроде {@link java.io.Serializable}) не смотрятся: они
+     * к навигации отношения не имеют. Цикл по superclass-ам нужен для маршрутов-классов
+     * с {@code sealed}-базой; у {@code record}-маршрутов непосредственный предок —
+     * {@code java.lang.Record}, так что там работает только обход интерфейсов.
+     *
+     * @param routeClass класс маршрута
+     * @return упорядоченное множество {@code sealed}-типов от ближайшего к дальнему
+     */
+    private Set<Class<?>> collectSealedAncestors(Class<? extends NavRoute> routeClass) {
+        Set<Class<?>> sealedAncestors = new LinkedHashSet<>();
+
+        Class<?> superclass = routeClass.getSuperclass();
+        while (superclass != null && NavRoute.class.isAssignableFrom(superclass)) {
+            if (superclass.isSealed()) {
+                sealedAncestors.add(superclass);
+            }
+            superclass = superclass.getSuperclass();
+        }
+
+        collectSealedInterfaces(routeClass, sealedAncestors);
+        return sealedAncestors;
+    }
+
+    /**
+     * Рекурсивно добавляет {@code sealed}-интерфейсы, которые реализует тип маршрута.
+     *
+     * @param routeType проверяемый класс или интерфейс маршрута
+     * @param collected множество, куда добавляются найденные {@code sealed}-типы
+     */
+    private void collectSealedInterfaces(Class<?> routeType, Set<Class<?>> collected) {
+        for (Class<?> interfaceType : routeType.getInterfaces()) {
+            if (!NavRoute.class.isAssignableFrom(interfaceType)) {
+                continue;
+            }
+
+            if (interfaceType.isSealed()) {
+                collected.add(interfaceType);
+            }
+            collectSealedInterfaces(interfaceType, collected);
+        }
+    }
+
+    /**
+     * Спускается по {@code sealed}-дереву и требует запись на каждый его лист.
+     *
+     * @param sealedType   проверяемый {@code sealed}-тип — корневой или промежуточный
+     * @param routeClasses классы маршрутов, для которых записи уже есть в реестре
+     * @throws IllegalStateException если конечный маршрут уровня остался без записи
+     */
+    private void validateSealedLeaves(Class<?> sealedType, Set<Class<? extends NavRoute>> routeClasses) {
+        Class<?>[] permittedSubclasses = sealedType.getPermittedSubclasses();
+        if (permittedSubclasses == null) {
+            return;
+        }
+
+        for (Class<?> permittedSubclass : permittedSubclasses) {
+            if (permittedSubclass.isSealed()) {
+                // Промежуточный уровень экраном не является — проверяем его листья.
+                validateSealedLeaves(permittedSubclass, routeClasses);
+            } else if (!routeClasses.contains(permittedSubclass)) {
+                throw new IllegalStateException(
+                        "[NavHost] NavEntry is missing for sealed route: " + permittedSubclass.getName()
+                );
+            }
+        }
     }
 
     /**
