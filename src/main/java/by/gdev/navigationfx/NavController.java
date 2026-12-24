@@ -20,21 +20,27 @@ public class NavController {
         this.navHost = navHost;
     }
 
-    /** Открыть маршрут вместе с его аргументами. */
+    /** Открыть маршрут вместе с его данными. */
     public void navigateTo(NavRoute navRoute) {
         navHost.navigateTo(navRoute);
     }
 
     /**
      * Один шаг назад по истории хоста: показывает предыдущий маршрут с его
-     * аргументами.
+     * данными.
      */
     public void navigateBack() {
         navHost.navigateBack();
     }
 
-    /** Ключ маршрута, открытого сейчас. */
-    public String getCurrentNavEntryKey() {
-        return navHost.getCurrentNavEntryKey();
+    /**
+     * Маршрут, открытый сейчас, — вместе с его данными.
+     *
+     * <p>Значение корректно ровно потому, что {@link #navigateTo(NavRoute)} переносит
+     * маршрут в конец истории; на этом держатся переключатели табов и подсветка
+     * текущей секции.
+     */
+    public NavRoute getCurrentRoute() {
+        return navHost.getCurrentRoute();
     }
 }

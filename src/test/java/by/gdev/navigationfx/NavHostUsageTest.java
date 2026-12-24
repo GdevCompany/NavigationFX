@@ -1,273 +1,243 @@
 package by.gdev.navigationfx;
 
-import by.gdev.navigationfx.NavHost.ParameterizedNavigate;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Как пользоваться навигацией: сборка реестра маршрутов, ленивое создание и
- * переиспользование узлов, принадлежность видимости хосту, доставка аргументов,
- * шаг назад, независимость двух хостов и ошибки контракта.
+ * Как пользоваться навигацией: сборка реестра по классам маршрутов, ленивое
+ * создание узлов, переиспользование узла по значению маршрута, принадлежность
+ * видимости хосту, шаг назад, независимость двух хостов и ошибки контракта.
  *
  * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
  */
 class NavHostUsageTest {
 
+    /** Маршруты уровня: два экрана без данных и один с данными. */
+    sealed interface MainRoute extends NavRoute {
+
+        /** Экран без данных. */
+        record Plain() implements MainRoute { }
+
+        /** Экран, который в этих тестах нигде не регистрируется. */
+        record Unregistered() implements MainRoute { }
+
+        /** Экран с данными. */
+        record Greeting(String name) implements MainRoute { }
+    }
+
+    /** Экран без данных — один узел на единственное значение маршрута. */
+    static class PlainScreen extends StackPane { }
+
+    /** Экран с данными: данные приходят в конструктор из маршрута. */
+    static class GreetingScreen extends StackPane {
+
+        final String name;
+
+        GreetingScreen(String name) {
+            this.name = name;
+        }
+    }
+
     private NavHost host;
     private NavController controller;
-    private GreetingScreen greetingScreen;
+    private final PlainScreen plainScreen = new PlainScreen();
+    private final List<GreetingScreen> createdGreetingScreens = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         controller = new NavController();
-        greetingScreen = new GreetingScreen();
     }
 
-    /**
-     * Реестр из двух маршрутов: экран без аргументов ({@code NavEntry<NavArgs>}) и
-     * экран, объявивший свой тип данных.
-     */
+    /** Реестр: фабрика экрана с данными запоминает каждый созданный узел. */
     private NavEntry<?>[] entries() {
         return new NavEntry<?>[]{
-                new NavEntry<NavArgs>("plain", PlainScreen::new) { },
-                new NavEntry<Greeting>("greeting", () -> greetingScreen) { }
+                new NavEntry<MainRoute.Plain>(route -> plainScreen) { },
+                new NavEntry<MainRoute.Greeting>(route -> {
+                    GreetingScreen screen = new GreetingScreen(route.name());
+                    createdGreetingScreens.add(screen);
+                    return screen;
+                }) { }
         };
     }
 
-    /** Узел маршрута по его ключу — так же его ищет сам {@link NavHost} (через {@code userData}). */
-    private Node nodeOf(String key) {
+    /**
+     * Узел, показанный сейчас.
+     *
+     * <p>Видимый узел в контейнере ровно один — это и есть правило о принадлежности
+     * видимости хосту.
+     */
+    private Node shownNode() {
         return host.getChildren().stream()
-                .filter(node -> key.equals(node.getUserData()))
+                .filter(Node::isVisible)
                 .findFirst()
                 .orElseThrow();
     }
 
     @Test
-    void createOpensTheFirstRegisteredRoute() {
-        // Правило: create(controller, entries...) открывает первый элемент массива —
-        // его узел создаётся сразу и становится видимым.
-        host = NavHost.create(controller, entries());
+    void createOpensTheStartRouteAndBuildsItsNode() {
+        // Правило: create(startRoute, controller, entries...) открывает названный
+        // маршрут сразу — его узел создан, видим и управляем.
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
 
-        assertEquals("plain", controller.getCurrentNavEntryKey());
+        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
         assertEquals(1, host.getChildren().size());
-        assertTrue(nodeOf("plain").isVisible());
-        assertTrue(nodeOf("plain").isManaged());
+        assertSame(plainScreen, shownNode());
+        assertTrue(plainScreen.isManaged());
     }
 
     @Test
-    void createWithExplicitStartRouteDeliversArgsOnFirstShow() {
-        // Правило: стартовый маршрут задаётся явно вместе с аргументами; экран
-        // реализует ParameterizedNavigate и получает их уже при первом показе.
-        host = NavHost.create(
-                new NavRoute("greeting", new Greeting("Ann")),
-                controller,
-                entries()
-        );
+    void startRouteDataReachesTheScreenThroughItsFactory() {
+        // Правило: данные маршрута входят в экран через его фабрику при первом же
+        // показе — отдельного метода доставки нет.
+        host = NavHost.create(new MainRoute.Greeting("Ann"), controller, entries());
 
-        assertEquals("greeting", controller.getCurrentNavEntryKey());
-        assertEquals(new Greeting("Ann"), greetingScreen.lastArgs);
-        assertEquals(1, greetingScreen.setValuesCalls);
+        assertEquals(1, createdGreetingScreens.size());
+        assertEquals("Ann", createdGreetingScreens.get(0).name);
+        assertSame(createdGreetingScreens.get(0), shownNode());
     }
 
     @Test
     void nodeIsCreatedLazilyOnFirstNavigate() {
-        // Правило: узел маршрута не существует до первого navigateTo на его ключ.
-        host = NavHost.create(controller, entries());
-        assertTrue(host.getChildren().stream()
-                .noneMatch(node -> "greeting".equals(node.getUserData())));
+        // Правило: узел маршрута не существует до первого входа на него.
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+        assertTrue(createdGreetingScreens.isEmpty());
 
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
 
-        assertSame(greetingScreen, nodeOf("greeting"));
-        assertEquals(new Greeting("Ann"), greetingScreen.lastArgs);
-        assertTrue(greetingScreen.isVisible());
+        assertEquals(1, createdGreetingScreens.size());
+        assertSame(createdGreetingScreens.get(0), shownNode());
     }
 
     @Test
     void hostOwnsVisibilityOfTheShownNode() {
-        // Правило: visible/managed показанного узла принадлежат хосту —
-        // предыдущий узел скрывается, но из контейнера не удаляется.
-        host = NavHost.create(controller, entries());
-        Node plainNode = nodeOf("plain");
+        // Правило: visible/managed показанного узла принадлежат хосту — предыдущий
+        // узел скрывается, но из контейнера не удаляется.
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
 
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
 
-        assertFalse(plainNode.isVisible());
-        assertFalse(plainNode.isManaged());
-        assertTrue(host.getChildren().contains(plainNode));
-        assertTrue(greetingScreen.isVisible());
-        assertTrue(greetingScreen.isManaged());
+        assertFalse(plainScreen.isVisible());
+        assertFalse(plainScreen.isManaged());
+        assertTrue(host.getChildren().contains(plainScreen));
+        assertSame(createdGreetingScreens.get(0), shownNode());
     }
 
     @Test
-    void oneNodePerKeyAndSetValuesOnEveryEntry() {
-        // Правило: узел один на ключ маршрута — повторный вход не создаёт второй
-        // экземпляр, а только приносит экрану новые аргументы через setValues.
-        host = NavHost.create(controller, entries());
+    void oneNodePerRouteValueAndFreshNodeForAnotherValue() {
+        // Правило: узел один на значение маршрута. Повторный вход с равными данными
+        // переиспользует узел, вход с другими данными создаёт второй — данные больше
+        // не приезжают в чужой узел.
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
+        controller.navigateTo(new MainRoute.Plain());
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
 
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
-        controller.navigateTo(new NavRoute("plain"));
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Bob")));
+        assertEquals(1, createdGreetingScreens.size());
+        assertSame(createdGreetingScreens.get(0), shownNode());
 
-        assertEquals(2, host.getChildren().size());
-        assertSame(greetingScreen, nodeOf("greeting"));
-        assertEquals(2, greetingScreen.setValuesCalls);
-        assertEquals(new Greeting("Bob"), greetingScreen.lastArgs);
+        controller.navigateTo(new MainRoute.Greeting("Bob"));
+
+        assertEquals(2, createdGreetingScreens.size());
+        assertNotSame(createdGreetingScreens.get(0), shownNode());
+        assertEquals("Bob", createdGreetingScreens.get(1).name);
+        assertEquals(3, host.getChildren().size());
     }
 
     @Test
     void navigateBackShowsThePreviousRoute() {
         // Правило: «назад» показывает предыдущий маршрут и прячет текущий.
-        host = NavHost.create(controller, entries());
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
 
         controller.navigateBack();
 
-        assertEquals("plain", controller.getCurrentNavEntryKey());
-        assertTrue(nodeOf("plain").isVisible());
-        assertFalse(greetingScreen.isVisible());
+        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
+        assertSame(plainScreen, shownNode());
+        assertFalse(createdGreetingScreens.get(0).isVisible());
     }
 
     @Test
     void navigateBackOnTheStartRouteChangesNothing() {
         // Правило: на стартовом маршруте отступать некуда — «назад» ничего не меняет.
-        host = NavHost.create(controller, entries());
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
 
         controller.navigateBack();
 
-        assertEquals("plain", controller.getCurrentNavEntryKey());
-        assertTrue(nodeOf("plain").isVisible());
+        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
+        assertSame(plainScreen, shownNode());
     }
 
     @Test
     void twoHostsKeepIndependentHistories() {
-        // Правило: у каждого хоста своя история — «назад» одного не трогает другой.
+        // Правило: у каждого хоста своя история и свои узлы — «назад» одного не
+        // трогает другой.
         NavController secondController = new NavController();
-        host = NavHost.create(controller, entries());
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
         NavHost secondHost = NavHost.create(
+                new MainRoute.Greeting("Bob"),
                 secondController,
-                new NavEntry<NavArgs>("plain", PlainScreen::new) { },
-                new NavEntry<Greeting>("greeting", GreetingScreen::new) { }
+                new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { },
+                new NavEntry<MainRoute.Greeting>(route -> new GreetingScreen(route.name())) { }
         );
-        controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
-        secondController.navigateTo(new NavRoute("greeting", new Greeting("Bob")));
+        controller.navigateTo(new MainRoute.Greeting("Ann"));
 
         controller.navigateBack();
 
-        assertEquals("plain", controller.getCurrentNavEntryKey());
-        assertEquals("greeting", secondController.getCurrentNavEntryKey());
-        assertSame(greetingScreen, nodeOf("greeting"));
-        assertFalse(secondHost.getChildren().isEmpty());
+        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
+        assertSame(plainScreen, shownNode());
+        assertEquals(new MainRoute.Greeting("Bob"), secondController.getCurrentRoute());
+        assertEquals(1, secondHost.getChildren().size());
+        assertEquals(1, createdGreetingScreens.size());
     }
 
     @Test
     void contractViolationsFailLoudly() {
-        // Правило: каждое нарушение контракта — IllegalArgumentException,
-        // а не молчаливое поведение.
-        host = NavHost.create(controller, entries());
+        // Правило: каждое нарушение контракта — IllegalArgumentException, а не
+        // молчаливое поведение.
+        host = NavHost.create(new MainRoute.Plain(), controller, entries());
 
-        // Переход на незарегистрированный ключ.
+        // Переход на маршрут, для которого в реестре нет записи (в том же классе
+        // маршрутов уровня — незарегистрированный экран).
         assertThrows(
                 IllegalArgumentException.class,
-                () -> controller.navigateTo(new NavRoute("absent"))
+                () -> controller.navigateTo(new MainRoute.Unregistered())
         );
-        // Дубликат ключа в реестре.
+        // Стартовый маршрут без записи реестра — открывать нечего.
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> NavHost.create(new MainRoute.Greeting("Ann"), new NavController())
+        );
+        // Дубликат записи на один класс маршрута.
         assertThrows(
                 IllegalArgumentException.class,
                 () -> NavHost.create(
+                        new MainRoute.Plain(),
                         new NavController(),
-                        new NavEntry<NavArgs>("same", PlainScreen::new) { },
-                        new NavEntry<NavArgs>("same", PlainScreen::new) { }
+                        new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { },
+                        new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { }
                 )
         );
         // Null-запись в реестре.
         assertThrows(
                 IllegalArgumentException.class,
                 () -> NavHost.create(
+                        new MainRoute.Plain(),
                         new NavController(),
-                        new NavEntry<NavArgs>("plain", PlainScreen::new) { },
+                        new NavEntry<MainRoute.Plain>(route -> plainScreen) { },
                         null
                 )
         );
-        // Null-ключ записи.
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> NavHost.create(
-                        new NavController(),
-                        new NavEntry<NavArgs>(null, PlainScreen::new) { }
-                )
-        );
-        // Пустой реестр — открывать нечего.
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> NavHost.create(new NavController())
-        );
-    }
-
-    @Test
-    void argsOfAnotherTypeFailBeforeTheScreenIsCreated() {
-        // Правило: запись реестра объявила тип своих аргументов, поэтому переход с
-        // чужим типом падает IllegalArgumentException до создания узла и до шага
-        // истории — а не ClassCastException в мостовом методе экрана.
-        host = NavHost.create(controller, entries());
-
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> controller.navigateTo(new NavRoute("greeting", new ForeignArgs("x")))
-        );
-        // Переход без данных на ключ, который данных требует, — то же нарушение.
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> controller.navigateTo(new NavRoute("greeting"))
-        );
-
-        assertEquals("plain", controller.getCurrentNavEntryKey());
-        assertTrue(host.getChildren().stream()
-                .noneMatch(node -> "greeting".equals(node.getUserData())));
-    }
-
-    @Test
-    void argsWithNoReceivingScreenFailInsteadOfVanishing() {
-        // Правило: данные не отбрасываются молча. Ключ «plain» объявлен как
-        // NavEntry<NavArgs>, но его экран не реализует ParameterizedNavigate —
-        // вход с аргументами падает, а не показывает экран без них.
-        host = NavHost.create(controller, entries());
-
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> controller.navigateTo(new NavRoute("plain", new Greeting("Ann")))
-        );
-
-        assertEquals("plain", controller.getCurrentNavEntryKey());
-    }
-
-    /** Аргументы чужого типа — нужны для проверки привязки типа к ключу. */
-    record ForeignArgs(String value) implements NavArgs { }
-
-    /** Аргументы перехода — record с равенством по значениям, как требует контракт {@link NavArgs}. */
-    record Greeting(String name) implements NavArgs { }
-
-    /** Экран без аргументов. */
-    static class PlainScreen extends StackPane { }
-
-    /** Экран с аргументами: считает входы на маршрут и запоминает последние аргументы. */
-    static class GreetingScreen extends StackPane implements ParameterizedNavigate<Greeting> {
-
-        Greeting lastArgs;
-        int setValuesCalls;
-
-        @Override
-        public void setValues(Greeting args) {
-            lastArgs = args;
-            setValuesCalls++;
-        }
     }
 }
