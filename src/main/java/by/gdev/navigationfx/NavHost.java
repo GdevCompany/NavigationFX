@@ -5,6 +5,7 @@ import javafx.collections.ObservableList;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -25,6 +26,10 @@ import java.util.Set;
  * пока их маршрут лежит в истории: узел один на <b>экземпляр</b> маршрута, а не на
  * его класс. Поэтому один и тот же объект, добавленный в историю дважды, — это один
  * экран, а два равных по значениям объекта — два экрана со своим состоянием.
+ * <p>
+ * Узел выбрасывается из кэша, как только его маршрут уходит из истории: следующий
+ * вход соберёт экран заново. Записи без кэша ({@code new NavEntry<HeavyRoute>(false,
+ * …)}) пересобираются на каждый показ.
  * <p>
  * Показан узел единственный ({@link #getChildren() getChildren().setAll(top)}):
  * {@code visible} и {@code managed} хост не трогает и распоряжается тем, что
@@ -55,6 +60,15 @@ public class NavHost<R extends NavRoute> extends StackPane {
 
     /** Слушатель истории; нужен, чтобы перерисоваться на любую мутацию списка. */
     private final InvalidationListener backStackListener = _ -> render();
+
+    /**
+     * Экземпляр маршрута, показанный сейчас.
+     *
+     * <p>Нужен, чтобы изменение глубже вершины списка не пересобирало экран:
+     * узлы без кэша создаются на каждый показ, и без этого guard-а их трогала бы
+     * любая мутация истории.
+     */
+    private R currentRoute = null;
 
     /**
      * Строит реестр, проверяет его на полноту, подписывается на историю и сразу
@@ -106,44 +120,75 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Показывает последний маршрут истории: берёт узел этого экземпляра либо создаёт
-     * его фабрикой записи, передавая маршрут.
+     * Синхронизирует показ с историей: выбрасывает из кэша узлы маршрутов, которых в
+     * списке уже нет, и показывает узел последнего элемента.
+     *
+     * <p>Если последний элемент не изменился (изменилась середина истории), показ
+     * не трогается — экран остаётся тем же узлом.
      *
      * @throws IllegalArgumentException если для класса верхнего маршрута нет записи
      */
     private void render() {
+        nodeCache.keySet().retainAll(routesInHistory());
+
         if (backStack.isEmpty()) {
+            currentRoute = null;
             getChildren().clear();
             return;
         }
 
         R topRoute = Objects.requireNonNull(backStack.getLast(), "[NavHost] route in backStack is null");
-        Node topNode = nodeCache.get(topRoute);
-        if (topNode == null) {
-            topNode = createNode(topRoute);
+        if (topRoute == currentRoute) {
+            return;
         }
 
+        NavEntry<?> navEntry = entryFor(topRoute);
+        Node topNode = navEntry.isCacheable()
+                ? nodeCache.computeIfAbsent(topRoute, navRoute -> buildNode(navEntry, navRoute))
+                : buildNode(navEntry, topRoute);
+
+        currentRoute = topRoute;
         getChildren().setAll(topNode);
     }
 
     /**
-     * Создаёт узел маршрута его записью и запоминает по ссылке на маршрут.
+     * Множество экземпляров маршрутов, которые сейчас лежат в истории.
      *
-     * <p>Приведение типа безопасно: запись найдена в реестре по
-     * {@code navRoute.getClass()}, то есть её класс маршрута — тот же самый.
+     * <p>Создаётся на {@link IdentityHashMap}, а не берётся из самого списка:
+     * {@code retainAll} спрашивает {@code contains} у переданной коллекции, и обычный
+     * {@code HashSet} или список сравнил бы маршруты по {@code equals} — тогда равный
+     * по значениям, но другой визит удержал бы чужой узел в кэше.
      */
-    @SuppressWarnings("unchecked")
-    private Node createNode(R navRoute) {
+    private Set<R> routesInHistory() {
+        Set<R> alive = Collections.newSetFromMap(new IdentityHashMap<R, Boolean>());
+        alive.addAll(backStack);
+        return alive;
+    }
+
+    /**
+     * Запись реестра для класса маршрута.
+     *
+     * @throws IllegalArgumentException если такой класс в реестр не вносился
+     */
+    private NavEntry<?> entryFor(R navRoute) {
         NavEntry<?> navEntry = navRegistry.get(navRoute.getClass());
         if (navEntry == null) {
             throw new IllegalArgumentException(
                     "[NavHost] call not exists page route: " + navRoute.getClass().getName()
             );
         }
+        return navEntry;
+    }
 
-        Node newNode = ((NavEntry<R>) navEntry).nodeFactory().apply(navRoute);
-        nodeCache.put(navRoute, newNode);
-        return newNode;
+    /**
+     * Создаёт узел маршрута его записью.
+     *
+     * <p>Приведение типа безопасно: запись найдена в реестре по
+     * {@code navRoute.getClass()}, то есть её класс маршрута — тот же самый.
+     */
+    @SuppressWarnings("unchecked")
+    private Node buildNode(NavEntry<?> navEntry, R navRoute) {
+        return ((NavEntry<R>) navEntry).nodeFactory().apply(navRoute);
     }
 
     /**

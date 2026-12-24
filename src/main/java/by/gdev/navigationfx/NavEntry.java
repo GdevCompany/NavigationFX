@@ -18,7 +18,9 @@ import java.util.function.Function;
  *
  * <p>Фабрика вызывается один раз на экземпляр маршрута: экран получает свои данные
  * через конструктор, а не отдельным методом, поэтому повторный показ того же визита
- * — это тот же узел с его состоянием.
+ * — это тот же узел с его состоянием. Узел живёт ровно столько, сколько его
+ * маршрут лежит в истории; {@code new NavEntry<HeavyRoute>(false, …)} отключает кэш,
+ * и тогда экран собирается заново на каждый показ.
  *
  * @param <R> тип маршрута, для которого работает эта запись
  */
@@ -34,7 +36,18 @@ public abstract class NavEntry<R extends NavRoute> {
     private final Class<R> routeClass;
 
     /**
-     * Запоминает фабрику и извлекает класс маршрута из объявления подкласса.
+     * Сохранять ли узел, пока его маршрут лежит в истории.
+     *
+     * <p>{@code true} — экран переживает уход на глубину и возврат назад со своим
+     * состоянием. {@code false} — узел создаётся заново на каждый показ: так экономят
+     * память на тяжёлом экране (видео, большая таблица), которому не нужно
+     * восстанавливаться.
+     */
+    private final boolean cacheable;
+
+    /**
+     * Запоминает фабрику с включённым кэшем и извлекает класс маршрута из
+     * объявления подкласса.
      *
      * @param nodeFactory создание узла перехода по его маршруту
      * @throws IllegalArgumentException если параметр типа — переменная, а не класс
@@ -44,8 +57,24 @@ public abstract class NavEntry<R extends NavRoute> {
     protected NavEntry(
             Function<R, Node> nodeFactory
     ) {
+        this(true, nodeFactory);
+    }
+
+    /**
+     * Запоминает фабрику, режим кэширования и извлекает класс маршрута из
+     * объявления подкласса.
+     *
+     * @param cacheable   {@code false} — пересоздавать узел на каждый показ
+     * @param nodeFactory создание узла перехода по его маршруту
+     * @throws IllegalArgumentException если параметр типа — переменная, а не класс
+     */
+    protected NavEntry(
+            boolean cacheable,
+            Function<R, Node> nodeFactory
+    ) {
         this.nodeFactory = nodeFactory;
         this.routeClass = resolveRouteClass();
+        this.cacheable = cacheable;
     }
 
     /**
@@ -96,5 +125,13 @@ public abstract class NavEntry<R extends NavRoute> {
     /** Фабрика узла перехода; {@link NavHost} вызывает её один раз на экземпляр маршрута. */
     Function<R, Node> nodeFactory() {
         return nodeFactory;
+    }
+
+    /**
+     * Нужно ли держать узел этого маршрута в кэше {@link NavHost}, пока его
+     * экземпляр лежит в истории.
+     */
+    boolean isCacheable() {
+        return cacheable;
     }
 }

@@ -34,6 +34,9 @@ class NavHostUsageTest {
 
         /** Экран с данными. */
         record Greeting(String name) implements MainRoute { }
+
+        /** Тяжёлый экран: его запись объявлена без кэша. */
+        record Heavy() implements MainRoute { }
     }
 
     /**
@@ -70,13 +73,17 @@ class NavHostUsageTest {
 
     private ObservableList<MainRoute> backStack;
     private final List<GreetingScreen> createdGreetingScreens = new ArrayList<>();
+    private final List<StackPane> createdHeavyScreens = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         backStack = FXCollections.observableArrayList(new MainRoute.Plain());
     }
 
-    /** Записи уровня; фабрика экрана с данными запоминает каждый созданный узел. */
+    /**
+     * Записи уровня; фабрики запоминают каждый созданный узел, а {@link MainRoute.Heavy}
+     * объявлен без кэша.
+     */
     @SuppressWarnings("unchecked")
     private NavEntry<? extends MainRoute>[] entries() {
         return new NavEntry[]{
@@ -84,6 +91,11 @@ class NavHostUsageTest {
                 new NavEntry<MainRoute.Greeting>(route -> {
                     GreetingScreen screen = new GreetingScreen(route.name());
                     createdGreetingScreens.add(screen);
+                    return screen;
+                }) { },
+                new NavEntry<MainRoute.Heavy>(false, route -> {
+                    StackPane screen = new StackPane();
+                    createdHeavyScreens.add(screen);
                     return screen;
                 }) { }
         };
@@ -283,5 +295,55 @@ class NavHostUsageTest {
         );
 
         assertEquals(1, completeHost.getChildren().size());
+    }
+
+    @Test
+    void screenIsDroppedWhenItsRouteLeavesHistory() {
+        // Правило: кэш узла живёт ровно столько, сколько его маршрут лежит в истории.
+        // Закрыли экран — следующим входом собирается новый, состояние сброшено.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        MainRoute.Greeting greeting = new MainRoute.Greeting("Ann");
+        backStack.addLast(greeting);
+        Node opened = shownNode(host);
+        opened.setUserData("введённое поле");
+
+        backStack.removeLast();
+        backStack.addLast(greeting);
+
+        assertEquals(2, createdGreetingScreens.size());
+        assertNotSame(opened, shownNode(host));
+    }
+
+    @Test
+    void uncacheableScreenIsRebuiltOnEveryShow() {
+        // Правило: запись без кэша пересобирает узел на каждый показ — экран не
+        // занимает память, находясь в глубине истории.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        MainRoute.Heavy heavy = new MainRoute.Heavy();
+        backStack.addLast(heavy);
+        Node first = shownNode(host);
+
+        backStack.addLast(new MainRoute.Plain());
+        backStack.addLast(heavy);
+
+        assertEquals(2, createdHeavyScreens.size());
+        assertNotSame(first, shownNode(host));
+    }
+
+    @Test
+    void mutationBelowTheTopDoesNotRebuildTheShownScreen() {
+        // Правило: меняется только показанный экран — мутация середины истории не
+        // пересобирает узел, даже если его запись объявлена без кэша.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        backStack.addLast(new MainRoute.Greeting("Ann"));
+        MainRoute.Heavy heavy = new MainRoute.Heavy();
+        backStack.addLast(heavy);
+        Node shown = shownNode(host);
+
+        backStack.remove(0);
+        backStack.remove(0);
+
+        assertSame(shown, shownNode(host));
+        assertEquals(1, createdHeavyScreens.size());
     }
 }
