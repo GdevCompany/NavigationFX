@@ -276,7 +276,7 @@ DetailsScreenNavigation detailsNavigation(
         @Override
         public void toReview(ReviewArgs args) {
             rootGraph.controller().navigateTo(
-                    new NavHost.NavRoute(reviewDestination, args)
+                    new NavRoute(reviewDestination, args)
             );
         }
     };

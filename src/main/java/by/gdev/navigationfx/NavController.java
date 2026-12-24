@@ -21,7 +21,7 @@ public class NavController {
     }
 
     /** Открыть маршрут вместе с его аргументами. */
-    public void navigateTo(NavHost.NavRoute navRoute) {
+    public void navigateTo(NavRoute navRoute) {
         navHost.navigateTo(navRoute);
     }
 

@@ -1,8 +1,6 @@
 package by.gdev.navigationfx;
 
-import by.gdev.navigationfx.NavHost.NavArgs;
 import by.gdev.navigationfx.NavHost.NavEntry;
-import by.gdev.navigationfx.NavHost.NavRoute;
 import by.gdev.navigationfx.NavHost.ParameterizedNavigate;
 import javafx.scene.Node;
 import javafx.scene.layout.Pane;
