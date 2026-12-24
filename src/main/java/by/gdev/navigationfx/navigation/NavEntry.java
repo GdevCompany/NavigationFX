@@ -1,4 +1,4 @@
-package by.gdev.navigationfx;
+package by.gdev.navigationfx.navigation;
 
 import javafx.scene.Node;
 

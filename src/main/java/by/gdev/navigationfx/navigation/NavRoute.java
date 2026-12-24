@@ -1,4 +1,4 @@
-package by.gdev.navigationfx;
+package by.gdev.navigationfx.navigation;
 
 /**
  * Маршрут уровня: значение «куда» вместе с данными перехода.
