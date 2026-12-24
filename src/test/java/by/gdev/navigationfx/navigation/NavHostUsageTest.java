@@ -100,7 +100,7 @@ class NavHostUsageTest {
         };
     }
 
-    /** Возвращает единственный активный узел из {@code getChildren()} рендерера. */
+    /** Возвращает единственный активный узел из {@code getChildren()} самого {@code NavHost}. */
     private static Node shownNode(NavHost<?> host) {
         return host.getChildren().get(0);
     }
@@ -221,7 +221,7 @@ class NavHostUsageTest {
 
     @Test
     void disposeStopsRendering() {
-        // Правило: после вызова dispose() рендерер отписывается от обновлений списка
+        // Правило: после вызова dispose() NavHost отписывается от обновлений списка
         // и перестаёт реагировать на его изменения.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 

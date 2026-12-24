@@ -136,7 +136,7 @@ class NavBackStackTest {
 
     @Test
     void setAllJumpsToStartWithoutTouchingTheMiddle() {
-        // Правило: setAll() заменяет весь список за один шаг, поэтому рендерер
+        // Правило: setAll() заменяет весь список за один шаг, поэтому NavHost
         // сразу строит только новый текущий экран и не создаёт промежуточные.
         NavHost<StackRoute> host = createHost();
 
