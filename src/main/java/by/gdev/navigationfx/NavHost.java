@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Supplier;
 
 /**
  * Контейнер навигации одного уровня: реестр маршрутов, показ одного активного
@@ -31,11 +30,15 @@ import java.util.function.Supplier;
  * сам узел из {@code Pane} не удаляется. Экран, которому нужно управлять
  * видимостью своего содержимого, обязан быть контейнером, а не этим содержимым,
  * иначе хост перезапишет его состояние при следующем входе на маршрут.
+ * <p>
+ * Каждая запись реестра знает тип своих аргументов ({@link NavEntry#argsClass()}),
+ * поэтому переход с аргументами чужого типа падает громко в {@link #navigateTo}, а
+ * не тихо пропускает доставку.
  */
 public class NavHost extends StackPane {
 
-    /** Реестр «ключ маршрута → его фабрика узла». */
-    private final Map<String, NavEntry> navRegistry = new HashMap<>();
+    /** Реестр «ключ маршрута → его запись (фабрика узла и тип аргументов)». */
+    private final Map<String, NavEntry<?>> navRegistry = new HashMap<>();
 
     /**
      * История различных маршрутов вместе с их аргументами: шаг назад восстанавливает
@@ -59,11 +62,11 @@ public class NavHost extends StackPane {
     private NavHost(
             NavRoute startPage,
             NavController navController,
-            NavEntry... navEntryArray
+            NavEntry<?>... navEntryArray
     ) {
         navController.setNavHost(this);
 
-        for (NavEntry navEntry : navEntryArray) {
+        for (NavEntry<?> navEntry : navEntryArray) {
             if (navEntry == null) {
                 throw new IllegalArgumentException("[NavHost] NavEntry is null");
             }
@@ -86,7 +89,7 @@ public class NavHost extends StackPane {
     public static NavHost create(
             NavRoute startPage,
             NavController navController,
-            NavEntry... navEntryArray
+            NavEntry<?>... navEntryArray
     ) {
         return new NavHost(
                 startPage,
@@ -100,7 +103,7 @@ public class NavHost extends StackPane {
      */
     public static NavHost create(
             NavController navController,
-            NavEntry... navEntryArray
+            NavEntry<?>... navEntryArray
     ) {
         if (navEntryArray == null || navEntryArray.length == 0) {
             throw new IllegalArgumentException("[NavHost] Can not find element to open. NavEntry array is blank");
@@ -121,14 +124,31 @@ public class NavHost extends StackPane {
      * обновляет историю: маршрут оказывается в её конце — как новый, так и уже
      * присутствовавший, который для этого переносится.
      *
+     * <p>Данные маршрута проверяются против типа, объявленного записью реестра, и
+     * до создания узла: неверный тип не оставляет ни показанного экрана, ни шага
+     * истории.
+     *
      * @param navRoute ключ реестра и его аргументы
-     * @throws IllegalArgumentException если такого ключа в реестре нет
+     * @throws IllegalArgumentException если такого ключа в реестре нет; если
+     *                                  {@link NavArgs} маршрута не являются типом
+     *                                  этой записи; если маршруту дали данные, а
+     *                                  экран их принять не может
      */
     protected void navigateTo(NavRoute navRoute) {
         String key = navRoute.key();
 
-        if (!navRegistry.containsKey(key)) {
+        NavEntry<?> navEntry = navRegistry.get(key);
+        if (navEntry == null) {
             throw new IllegalArgumentException("[NavHost] call not exists page key: " + key);
+        }
+
+        NavArgs args = navRoute.args();
+        if (!navEntry.argsClass().isInstance(args)) {
+            throw new IllegalArgumentException(
+                    "[NavHost] page key: " + key + " takes args of type: "
+                            + navEntry.argsClass().getSimpleName()
+                            + ", but the route carries: " + args.getClass().getSimpleName()
+            );
         }
 
         ObservableList<Node> children = getChildren();
@@ -137,13 +157,20 @@ public class NavHost extends StackPane {
                 .findFirst();
 
         Node toFrontNode = optionalNode.orElseGet(() -> {
-            Node newNode = navRegistry.get(key).nodeSupplier().get();
+            Node newNode = navEntry.nodeSupplier().get();
             newNode.setUserData(key);
             children.add(newNode);
             return newNode;
         });
 
-        NavArgs args = navRoute.args();
+        if (args != NavArgs.NONE && !(toFrontNode instanceof ParameterizedNavigate)) {
+            throw new IllegalArgumentException(
+                    "[NavHost] page key: " + key + " is entered with args of type: "
+                            + args.getClass().getSimpleName()
+                            + ", but its screen does not implement ParameterizedNavigate — the data would be dropped"
+            );
+        }
+
         if (toFrontNode instanceof ParameterizedNavigate navigateArgs) {
             navigateArgs.setValues(args);
         }
@@ -184,17 +211,6 @@ public class NavHost extends StackPane {
     protected String getCurrentNavEntryKey() {
         return backStack.getLast().key();
     }
-
-    /**
-     * Ключ маршрута и фабрика его UI-узла.
-     *
-     * @param key          стабильный идентификатор страницы в реестре и в {@code userData} узла
-     * @param nodeSupplier создание узла; вызывается один раз на ключ
-     */
-    public record NavEntry(
-            String key,
-            Supplier<Node> nodeSupplier
-    ) { }
 
     /** Экран, принимающий аргументы при каждом {@link #navigateTo(NavRoute)} на свой ключ. */
     public interface ParameterizedNavigate<T extends NavArgs> {

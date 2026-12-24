@@ -1,6 +1,5 @@
 package by.gdev.navigationfx;
 
-import by.gdev.navigationfx.NavHost.NavEntry;
 import by.gdev.navigationfx.NavHost.ParameterizedNavigate;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
@@ -32,11 +31,11 @@ class NavBackStackTest {
     }
 
     /** Реестр из трёх маршрутов: два без аргументов и один с аргументами. */
-    private NavEntry[] entries() {
-        return new NavEntry[]{
-                new NavEntry("plain", PlainScreen::new),
-                new NavEntry("detail", DetailScreen::new),
-                new NavEntry("greeting", () -> greetingScreen)
+    private NavEntry<?>[] entries() {
+        return new NavEntry<?>[]{
+                new NavEntry<NavArgs>("plain", PlainScreen::new) { },
+                new NavEntry<NavArgs>("detail", DetailScreen::new) { },
+                new NavEntry<Greeting>("greeting", () -> greetingScreen) { }
         };
     }
 

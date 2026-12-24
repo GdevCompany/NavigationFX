@@ -1,6 +1,5 @@
 package by.gdev.navigationfx;
 
-import by.gdev.navigationfx.NavHost.NavEntry;
 import by.gdev.navigationfx.NavHost.ParameterizedNavigate;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
@@ -32,11 +31,14 @@ class NavHostUsageTest {
         greetingScreen = new GreetingScreen();
     }
 
-    /** Реестр из двух маршрутов: экран без аргументов и экран с аргументами. */
-    private NavEntry[] entries() {
-        return new NavEntry[]{
-                new NavEntry("plain", PlainScreen::new),
-                new NavEntry("greeting", () -> greetingScreen)
+    /**
+     * Реестр из двух маршрутов: экран без аргументов ({@code NavEntry<NavArgs>}) и
+     * экран, объявивший свой тип данных.
+     */
+    private NavEntry<?>[] entries() {
+        return new NavEntry<?>[]{
+                new NavEntry<NavArgs>("plain", PlainScreen::new) { },
+                new NavEntry<Greeting>("greeting", () -> greetingScreen) { }
         };
     }
 
@@ -152,8 +154,8 @@ class NavHostUsageTest {
         host = NavHost.create(controller, entries());
         NavHost secondHost = NavHost.create(
                 secondController,
-                new NavEntry("plain", PlainScreen::new),
-                new NavEntry("greeting", GreetingScreen::new)
+                new NavEntry<NavArgs>("plain", PlainScreen::new) { },
+                new NavEntry<Greeting>("greeting", GreetingScreen::new) { }
         );
         controller.navigateTo(new NavRoute("greeting", new Greeting("Ann")));
         secondController.navigateTo(new NavRoute("greeting", new Greeting("Bob")));
@@ -182,8 +184,8 @@ class NavHostUsageTest {
                 IllegalArgumentException.class,
                 () -> NavHost.create(
                         new NavController(),
-                        new NavEntry("same", PlainScreen::new),
-                        new NavEntry("same", PlainScreen::new)
+                        new NavEntry<NavArgs>("same", PlainScreen::new) { },
+                        new NavEntry<NavArgs>("same", PlainScreen::new) { }
                 )
         );
         // Null-запись в реестре.
@@ -191,7 +193,7 @@ class NavHostUsageTest {
                 IllegalArgumentException.class,
                 () -> NavHost.create(
                         new NavController(),
-                        new NavEntry("plain", PlainScreen::new),
+                        new NavEntry<NavArgs>("plain", PlainScreen::new) { },
                         null
                 )
         );
@@ -200,7 +202,7 @@ class NavHostUsageTest {
                 IllegalArgumentException.class,
                 () -> NavHost.create(
                         new NavController(),
-                        new NavEntry(null, PlainScreen::new)
+                        new NavEntry<NavArgs>(null, PlainScreen::new) { }
                 )
         );
         // Пустой реестр — открывать нечего.
@@ -209,6 +211,46 @@ class NavHostUsageTest {
                 () -> NavHost.create(new NavController())
         );
     }
+
+    @Test
+    void argsOfAnotherTypeFailBeforeTheScreenIsCreated() {
+        // Правило: запись реестра объявила тип своих аргументов, поэтому переход с
+        // чужим типом падает IllegalArgumentException до создания узла и до шага
+        // истории — а не ClassCastException в мостовом методе экрана.
+        host = NavHost.create(controller, entries());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> controller.navigateTo(new NavRoute("greeting", new ForeignArgs("x")))
+        );
+        // Переход без данных на ключ, который данных требует, — то же нарушение.
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> controller.navigateTo(new NavRoute("greeting"))
+        );
+
+        assertEquals("plain", controller.getCurrentNavEntryKey());
+        assertTrue(host.getChildren().stream()
+                .noneMatch(node -> "greeting".equals(node.getUserData())));
+    }
+
+    @Test
+    void argsWithNoReceivingScreenFailInsteadOfVanishing() {
+        // Правило: данные не отбрасываются молча. Ключ «plain» объявлен как
+        // NavEntry<NavArgs>, но его экран не реализует ParameterizedNavigate —
+        // вход с аргументами падает, а не показывает экран без них.
+        host = NavHost.create(controller, entries());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> controller.navigateTo(new NavRoute("plain", new Greeting("Ann")))
+        );
+
+        assertEquals("plain", controller.getCurrentNavEntryKey());
+    }
+
+    /** Аргументы чужого типа — нужны для проверки привязки типа к ключу. */
+    record ForeignArgs(String value) implements NavArgs { }
 
     /** Аргументы перехода — record с равенством по значениям, как требует контракт {@link NavArgs}. */
     record Greeting(String name) implements NavArgs { }
