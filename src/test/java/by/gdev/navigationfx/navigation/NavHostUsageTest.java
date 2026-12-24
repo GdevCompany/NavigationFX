@@ -239,10 +239,12 @@ class NavHostUsageTest {
     void graphAssemblyErrorsFailLoudly() {
         // Правило: ошибки конфигурации обнаруживаются сразу в конструкторе NavHost.
         // 1. В стартовой истории есть маршрут, для которого не передан NavEntry.
+        // Уровень открыт (sealed-предка нет), поэтому он собран с sealedRoutesRequired = false —
+        // иначе конструктор сначала потребовал бы sealed-иерархию.
         ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new NavHost<>(history, new NavEntry<OtherRoute>(route -> new StackPane()) { })
+                () -> new NavHost<>(false, history, new NavEntry<OtherRoute>(route -> new StackPane()) { })
         );
         // 2. Для одного класса маршрута передано больше одной записи NavEntry.
         assertThrows(
@@ -287,6 +289,28 @@ class NavHostUsageTest {
         );
 
         assertEquals(1, completeHost.getChildren().size());
+    }
+
+    @Test
+    void openRouteHierarchyNeedsAnExplicitOptOut() {
+        // Правило: по умолчанию уровень обязан быть sealed-иерархией — без общего предка
+        // полноту реестра проверить нечем, и открытая иерархия считается ошибкой сборки.
+        assertThrows(
+                IllegalStateException.class,
+                () -> new NavHost<>(
+                        FXCollections.observableArrayList(new ForeignRoute()),
+                        new NavEntry<ForeignRoute>(route -> new StackPane()) { }
+                )
+        );
+
+        // Явный отказ от строгости собирает тот же граф.
+        NavHost<ForeignRoute> openHost = new NavHost<>(
+                false,
+                FXCollections.observableArrayList(new ForeignRoute()),
+                new NavEntry<ForeignRoute>(route -> new StackPane()) { }
+        );
+
+        assertEquals(1, openHost.getChildren().size());
     }
 
     @Test

@@ -34,8 +34,11 @@ import java.util.Set;
  * В {@link #getChildren()} хоста всегда находится только один активный узел ({@code getChildren().setAll(top)}).
  * Хост не изменяет свойства {@code visible} и {@code managed} отображаемого экрана.
  * <p>
- * При создании хост проверяет полноту конфигурации (fail-fast): если маршруты объединены в {@code sealed}-иерархию,
- * но для одного из экранов не передан {@link NavEntry}, конструктор сразу выбросит {@link IllegalStateException}.
+ * При создании хост проверяет полноту конфигурации (fail-fast): маршруты уровня должны быть листами
+ * одной {@code sealed}-иерархии, и если для какого-то из них не передан {@link NavEntry}, конструктор
+ * сразу выбросит {@link IllegalStateException}. Иерархии без общего {@code sealed}-предка по умолчанию
+ * тоже запрещены — такой уровень собирается конструктором
+ * {@link #NavHost(boolean, ObservableList, NavEntry[])} с {@code sealedRoutesRequired = false}.
  *
  * @param <R> базовый тип маршрутов этого уровня навигации
  */
@@ -70,14 +73,45 @@ public class NavHost<R extends NavRoute> extends StackPane {
      * Регистрирует записи экранов, проверяет корректность графа, подписывается на историю
      * и сразу отображает её последний элемент.
      *
+     * <p>Требует {@code sealed}-иерархию маршрутов уровня: если у зарегистрированных
+     * классов нет общего {@code sealed}-предка, полноту реестра проверить нечем, и это
+     * считается ошибкой сборки графа. Открытый уровень собирается конструктором
+     * {@link #NavHost(boolean, ObservableList, NavEntry[])}.
+     *
      * @param backStack     список истории переходов (первый элемент — стартовый экран, последний — текущий)
      * @param navEntryArray правила создания экранов для всех маршрутов этого уровня
      * @throws IllegalArgumentException если передана {@code null}-запись, обнаружены дубликаты для одного класса
      *                                  маршрута или в стартовой истории есть незарегистрированный маршрут
-     * @throws IllegalStateException    если в {@code sealed}-иерархии маршрутов есть экран, для которого не передан {@link NavEntry}
+     * @throws IllegalStateException    если у маршрутов уровня нет общего {@code sealed}-предка
+     *                                  или в {@code sealed}-иерархии есть экран, для которого не передан {@link NavEntry}
      */
     @SafeVarargs
     public NavHost(
+            ObservableList<? extends R> backStack,
+            NavEntry<? extends R>... navEntryArray
+    ) {
+        this(true, backStack, navEntryArray);
+    }
+
+    /**
+     * Тот же сбор графа с выбором строгости проверки {@code sealed}.
+     *
+     * @param sealedRoutesRequired     {@code true} — отсутствие общего {@code sealed}-предка
+     *                                 у маршрутов уровня считается ошибкой; {@code false} —
+     *                                 открытая иерархия разрешена, и полнота реестра
+     *                                 проверяется только если {@code sealed}-предок всё же есть
+     * @param backStack                список истории переходов (первый элемент — стартовый
+     *                                 экран, последний — текущий)
+     * @param navEntryArray            правила создания экранов для всех маршрутов этого уровня
+     * @throws IllegalArgumentException если передана {@code null}-запись, обнаружены дубликаты для одного класса
+     *                                  маршрута или в стартовой истории есть незарегистрированный маршрут
+     * @throws IllegalStateException    если записи требуют {@code sealed}-иерархии, а общего предка у
+     *                                  маршрутов нет, либо если в {@code sealed}-иерархии есть экран
+     *                                  без {@link NavEntry}
+     */
+    @SafeVarargs
+    public NavHost(
+            boolean sealedRoutesRequired,
             ObservableList<? extends R> backStack,
             NavEntry<? extends R>... navEntryArray
     ) {
@@ -95,7 +129,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
             }
         }
 
-        validateSealedCoverage();
+        validateSealedCoverage(sealedRoutesRequired);
         validateHistory();
 
         this.backStack.addListener(backStackListener);
@@ -199,11 +233,36 @@ public class NavHost<R extends NavRoute> extends StackPane {
      * Проверяет полноту {@code sealed}-иерархии маршрутов: для каждого конечного подкласса должна быть
      * зарегистрирована своя запись {@link NavEntry}.
      *
-     * @throws IllegalStateException если один из экранов {@code sealed}-иерархии забыли зарегистрировать
+     * <p>Пустой реестр не проверяется: {@code sealed}-предка искать не у чего, а незарегистрированный
+     * маршрут в стартовой истории заметит {@link #validateHistory()}.
+     *
+     * @param sealedRoutesRequired {@code false} — открытый уровень разрешён, проверка полноты
+     *                             выполняется только при наличии общего {@code sealed}-предка
+     * @throws IllegalStateException если общего {@code sealed}-предка нет, а строгость требовалась,
+     *                               либо если один из экранов {@code sealed}-иерархии забыли зарегистрировать
      */
-    private void validateSealedCoverage() {
-        findCommonSealedRoot(navRegistry.keySet())
-                .ifPresent(sealedRoot -> validateSealedLeaves(sealedRoot, navRegistry.keySet()));
+    private void validateSealedCoverage(boolean sealedRoutesRequired) {
+        if (navRegistry.isEmpty()) {
+            return;
+        }
+
+        Optional<Class<?>> sealedRoot = findCommonSealedRoot(navRegistry.keySet());
+
+        if (sealedRoot.isEmpty()) {
+            if (sealedRoutesRequired) {
+                throw new IllegalStateException(
+                        "[NavHost] routes of this level have no common sealed supertype (registered: "
+                                + navRegistry.keySet().stream().map(Class::getName).sorted().toList()
+                                + "), so a missing NavEntry can only be found while showing a screen."
+                                + " Declare the level's routes inside one"
+                                + " sealed interface (sealed interface RootRoute extends NavRoute)"
+                                + " or pass sealedRoutesRequired = false for an open route hierarchy"
+                );
+            }
+            return;
+        }
+
+        validateSealedLeaves(sealedRoot.get(), navRegistry.keySet());
     }
 
     /**
