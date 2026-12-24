@@ -1,5 +1,7 @@
 package by.gdev.navigationfx;
 
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,10 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Как пользоваться навигацией: сборка реестра по классам маршрутов, ленивое
- * создание узлов, переиспользование узла по значению маршрута, принадлежность
- * видимости хосту, шаг назад, независимость двух хостов, полнота sealed-уровня и
- * ошибки контракта.
+ * Как пользоваться рендерером: история как список приложения, открытие и закрытие
+ * экрана мутацией списка, узел на экземпляр маршрута, сохранение состояния экрана,
+ * независимость двух уровней, отписка и ошибки сборки графа.
  *
  * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
  */
@@ -36,10 +37,13 @@ class NavHostUsageTest {
     }
 
     /**
-     * Маршрут вне {@code sealed}-иерархии уровня — чужой экран или забытый адрес:
-     * записи для него нет, и проверить это можно только при переходе.
+     * Маршрут вне {@code sealed}-иерархии уровня: его список принимает, а записей для
+     * него нет.
      */
-    record UnregisteredRoute() implements NavRoute { }
+    record ForeignRoute() implements NavRoute { }
+
+    /** Второй маршрут вне иерархии — нужен, чтобы показать несвязанность типов. */
+    record OtherRoute() implements NavRoute { }
 
     /** Уровень, в котором один экран не внесён в реестр. */
     sealed interface PartialRoute extends NavRoute {
@@ -51,7 +55,7 @@ class NavHostUsageTest {
         record Forgotten() implements PartialRoute { }
     }
 
-    /** Экран без данных — один узел на единственное значение маршрута. */
+    /** Экран без данных. */
     static class PlainScreen extends StackPane { }
 
     /** Экран с данными: данные приходят в конструктор из маршрута. */
@@ -64,20 +68,19 @@ class NavHostUsageTest {
         }
     }
 
-    private NavHost host;
-    private NavController controller;
-    private final PlainScreen plainScreen = new PlainScreen();
+    private ObservableList<MainRoute> backStack;
     private final List<GreetingScreen> createdGreetingScreens = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
-        controller = new NavController();
+        backStack = FXCollections.observableArrayList(new MainRoute.Plain());
     }
 
-    /** Реестр: фабрика экрана с данными запоминает каждый созданный узел. */
-    private NavEntry<?>[] entries() {
-        return new NavEntry<?>[]{
-                new NavEntry<MainRoute.Plain>(route -> plainScreen) { },
+    /** Записи уровня; фабрика экрана с данными запоминает каждый созданный узел. */
+    @SuppressWarnings("unchecked")
+    private NavEntry<? extends MainRoute>[] entries() {
+        return new NavEntry[]{
+                new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { },
                 new NavEntry<MainRoute.Greeting>(route -> {
                     GreetingScreen screen = new GreetingScreen(route.name());
                     createdGreetingScreens.add(screen);
@@ -86,159 +89,161 @@ class NavHostUsageTest {
         };
     }
 
-    /**
-     * Узел, показанный сейчас.
-     *
-     * <p>Видимый узел в контейнере ровно один — это и есть правило о принадлежности
-     * видимости хосту.
-     */
-    private Node shownNode() {
-        return host.getChildren().stream()
-                .filter(Node::isVisible)
-                .findFirst()
-                .orElseThrow();
+    /** Узел, показанный сейчас — рендерер держит в children единственный узел. */
+    private static Node shownNode(NavHost<?> host) {
+        return host.getChildren().get(0);
     }
 
     @Test
-    void createOpensTheStartRouteAndBuildsItsNode() {
-        // Правило: create(startRoute, controller, entries...) открывает названный
-        // маршрут сразу — его узел создан, видим и управляем.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+    void constructorShowsTheLastRouteOfTheHistory() {
+        // Правило: показанный экран — последний элемент списка на момент сборки;
+        // рендерер рисует его сразу, ещё без окна Scene.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
-        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
         assertEquals(1, host.getChildren().size());
-        assertSame(plainScreen, shownNode());
-        assertTrue(plainScreen.isManaged());
+        assertSame(PlainScreen.class, shownNode(host).getClass());
+        assertTrue(createdGreetingScreens.isEmpty());
     }
 
     @Test
-    void startRouteDataReachesTheScreenThroughItsFactory() {
-        // Правило: данные маршрута входят в экран через его фабрику при первом же
-        // показе — отдельного метода доставки нет.
-        host = NavHost.create(new MainRoute.Greeting("Ann"), controller, entries());
+    void addLastOpensANewScreenBuiltFromTheRoute() {
+        // Правило: открытие экрана — это addLast в список приложения; данные входят
+        // в конструктор узла из маршрута.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+
+        backStack.addLast(new MainRoute.Greeting("Ann"));
 
         assertEquals(1, createdGreetingScreens.size());
         assertEquals("Ann", createdGreetingScreens.get(0).name);
-        assertSame(createdGreetingScreens.get(0), shownNode());
+        assertSame(createdGreetingScreens.get(0), shownNode(host));
     }
 
     @Test
-    void nodeIsCreatedLazilyOnFirstNavigate() {
-        // Правило: узел маршрута не существует до первого входа на него.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
-        assertTrue(createdGreetingScreens.isEmpty());
+    void removeLastClosesTheScreenAndShowsThePreviousOne() {
+        // Правило: закрытие экрана — removeLast; показывается предыдущий маршрут
+        // истории со своим узлом.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        backStack.addLast(new MainRoute.Greeting("Ann"));
 
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
+        backStack.removeLast();
 
-        assertEquals(1, createdGreetingScreens.size());
-        assertSame(createdGreetingScreens.get(0), shownNode());
+        assertSame(PlainScreen.class, shownNode(host).getClass());
     }
 
     @Test
-    void hostOwnsVisibilityOfTheShownNode() {
-        // Правило: visible/managed показанного узла принадлежат хосту — предыдущий
-        // узел скрывается, но из контейнера не удаляется.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+    void nodeSurvivesWhileItsRouteStaysInHistory() {
+        // Правило: узел живёт, пока его маршрут лежит в истории, — возврат назад
+        // показывает тот же экран с тем же состоянием, а не новый.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        MainRoute.Greeting greeting = new MainRoute.Greeting("Ann");
+        backStack.addLast(greeting);
+        Node opened = shownNode(host);
+        opened.setUserData("введённое поле");
 
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
+        backStack.addLast(new MainRoute.Plain());
+        backStack.removeLast();
 
-        assertFalse(plainScreen.isVisible());
-        assertFalse(plainScreen.isManaged());
-        assertTrue(host.getChildren().contains(plainScreen));
-        assertSame(createdGreetingScreens.get(0), shownNode());
+        assertSame(opened, shownNode(host));
+        assertEquals("введённое поле", shownNode(host).getUserData());
     }
 
     @Test
-    void oneNodePerRouteValueAndFreshNodeForAnotherValue() {
-        // Правило: узел один на значение маршрута. Повторный вход с равными данными
-        // переиспользует узел, вход с другими данными создаёт второй — данные больше
-        // не приезжают в чужой узел.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
-        controller.navigateTo(new MainRoute.Plain());
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
-
-        assertEquals(1, createdGreetingScreens.size());
-        assertSame(createdGreetingScreens.get(0), shownNode());
-
-        controller.navigateTo(new MainRoute.Greeting("Bob"));
+    void twoEqualRoutesAreTwoScreens() {
+        // Правило: идентичность визита — это экземпляр маршрута. Два равных по
+        // значениям объекта дают два узла с двумя состояниями.
+        new NavHost<>(backStack, entries());
+        backStack.addLast(new MainRoute.Greeting("Ann"));
+        backStack.addLast(new MainRoute.Plain());
+        backStack.addLast(new MainRoute.Greeting("Ann"));
 
         assertEquals(2, createdGreetingScreens.size());
-        assertNotSame(createdGreetingScreens.get(0), shownNode());
-        assertEquals("Bob", createdGreetingScreens.get(1).name);
-        assertEquals(3, host.getChildren().size());
     }
 
     @Test
-    void navigateBackShowsThePreviousRoute() {
-        // Правило: «назад» показывает предыдущий маршрут и прячет текущий.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
+    void sameRouteInstanceTwiceSharesOneNode() {
+        // Правило (ловушка): один и тот же объект в двух позициях истории — один и тот
+        // же узел. Экран уровня открывают новым экземпляром маршрута.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        MainRoute.Greeting shared = new MainRoute.Greeting("Ann");
+        backStack.addLast(shared);
+        Node first = shownNode(host);
+        backStack.addLast(new MainRoute.Plain());
+        backStack.addLast(shared);
 
-        controller.navigateBack();
-
-        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
-        assertSame(plainScreen, shownNode());
-        assertFalse(createdGreetingScreens.get(0).isVisible());
-    }
-
-    @Test
-    void navigateBackOnTheStartRouteChangesNothing() {
-        // Правило: на стартовом маршруте отступать некуда — «назад» ничего не меняет.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
-
-        controller.navigateBack();
-
-        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
-        assertSame(plainScreen, shownNode());
-    }
-
-    @Test
-    void twoHostsKeepIndependentHistories() {
-        // Правило: у каждого хоста своя история и свои узлы — «назад» одного не
-        // трогает другой.
-        NavController secondController = new NavController();
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
-        NavHost secondHost = NavHost.create(
-                new MainRoute.Greeting("Bob"),
-                secondController,
-                new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { },
-                new NavEntry<MainRoute.Greeting>(route -> new GreetingScreen(route.name())) { }
-        );
-        controller.navigateTo(new MainRoute.Greeting("Ann"));
-
-        controller.navigateBack();
-
-        assertEquals(new MainRoute.Plain(), controller.getCurrentRoute());
-        assertSame(plainScreen, shownNode());
-        assertEquals(new MainRoute.Greeting("Bob"), secondController.getCurrentRoute());
-        assertEquals(1, secondHost.getChildren().size());
         assertEquals(1, createdGreetingScreens.size());
+        assertSame(first, shownNode(host));
     }
 
     @Test
-    void contractViolationsFailLoudly() {
-        // Правило: каждое нарушение контракта — IllegalArgumentException, а не
-        // молчаливое поведение.
-        host = NavHost.create(new MainRoute.Plain(), controller, entries());
+    void emptyHistoryShowsNothing() {
+        // Правило: пустая история — пустой контейнер; список может опустеть, и это не
+        // ошибка, а состояние «экрана нет».
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
-        // Переход на маршрут, для которого в реестре нет записи (вне sealed-иерархии
-        // уровня — проверить это можно только при переходе).
+        backStack.clear();
+
+        assertTrue(host.getChildren().isEmpty());
+    }
+
+    @Test
+    void hostDoesNotTouchScreenVisibility() {
+        // Правило: рендерер распоряжается составом children, а не visible/managed
+        // показанного узла — экран свободен управлять своей видимостью.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        Node plainNode = shownNode(host);
+        plainNode.setVisible(false);
+        plainNode.setManaged(false);
+
+        backStack.addLast(new MainRoute.Greeting("Ann"));
+
+        assertFalse(plainNode.isVisible());
+        assertFalse(plainNode.isManaged());
+        assertEquals(1, host.getChildren().size());
+    }
+
+    @Test
+    void disposeStopsRendering() {
+        // Правило: отписавшись от истории, рендерер больше не реагирует на её мутации;
+        // сам список при этом живёт своей жизнью.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+
+        host.dispose();
+        backStack.addLast(new MainRoute.Greeting("Ann"));
+
+        assertTrue(createdGreetingScreens.isEmpty());
+        assertEquals(1, host.getChildren().size());
+    }
+
+    @Test
+    void twoLevelsKeepTheirOwnHistory() {
+        // Правило: сколько списков, столько уровней — мутация одного не трогает другой.
+        NavHost<MainRoute> host = new NavHost<>(backStack, entries());
+        ObservableList<MainRoute> secondBackStack =
+                FXCollections.observableArrayList(new MainRoute.Greeting("Bob"));
+        NavHost<MainRoute> secondHost = new NavHost<>(secondBackStack, entries());
+
+        backStack.addLast(new MainRoute.Greeting("Ann"));
+
+        assertEquals(1, secondHost.getChildren().size());
+        assertEquals("Bob", ((GreetingScreen) shownNode(secondHost)).name);
+        assertEquals("Ann", ((GreetingScreen) shownNode(host)).name);
+    }
+
+    @Test
+    void graphAssemblyErrorsFailLoudly() {
+        // Правило: каждая ошибка сборки графа — своё исключение, а не молчаливое
+        // поведение.
+        // Маршрут в истории без записи реестра.
+        ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         assertThrows(
                 IllegalArgumentException.class,
-                () -> controller.navigateTo(new UnregisteredRoute())
-        );
-        // Стартовый маршрут без записи реестра — открывать нечего.
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> NavHost.create(new MainRoute.Greeting("Ann"), new NavController())
+                () -> new NavHost<>(history, new NavEntry<OtherRoute>(route -> new StackPane()) { })
         );
         // Дубликат записи на один класс маршрута.
         assertThrows(
                 IllegalArgumentException.class,
-                () -> NavHost.create(
-                        new MainRoute.Plain(),
-                        new NavController(),
+                () -> new NavHost<>(
+                        backStack,
                         new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { },
                         new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { }
                 )
@@ -246,12 +251,14 @@ class NavHostUsageTest {
         // Null-запись в реестре.
         assertThrows(
                 IllegalArgumentException.class,
-                () -> NavHost.create(
-                        new MainRoute.Plain(),
-                        new NavController(),
-                        new NavEntry<MainRoute.Plain>(route -> plainScreen) { },
-                        null
-                )
+                () -> new NavHost<>(backStack, null, null)
+        );
+        // Null-маршрут в истории.
+        ObservableList<MainRoute> historyWithNull = FXCollections.observableArrayList();
+        historyWithNull.add(null);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new NavHost<>(historyWithNull, entries())
         );
     }
 
@@ -262,23 +269,19 @@ class NavHostUsageTest {
         // первый клик пользователя.
         assertThrows(
                 IllegalStateException.class,
-                () -> NavHost.create(
-                        new PartialRoute.One(),
-                        new NavController(),
+                () -> new NavHost<>(
+                        FXCollections.observableArrayList(new PartialRoute.One()),
                         new NavEntry<PartialRoute.One>(route -> new StackPane()) { }
                 )
         );
 
         // Тот же уровень, но с полной росписью, собирается — проверка не мешает.
-        NavController sealedController = new NavController();
-        host = NavHost.create(
-                new PartialRoute.One(),
-                sealedController,
+        NavHost<PartialRoute> completeHost = new NavHost<>(
+                FXCollections.observableArrayList(new PartialRoute.One()),
                 new NavEntry<PartialRoute.One>(route -> new StackPane()) { },
                 new NavEntry<PartialRoute.Forgotten>(route -> new StackPane()) { }
         );
 
-        assertEquals(new PartialRoute.One(), sealedController.getCurrentRoute());
-        assertEquals(1, host.getChildren().size());
+        assertEquals(1, completeHost.getChildren().size());
     }
 }

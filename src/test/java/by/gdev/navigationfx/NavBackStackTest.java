@@ -1,5 +1,7 @@
 package by.gdev.navigationfx;
 
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
 import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,21 +11,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * Нюансы истории ({@code backStack}): она хранит множество различных маршрутов
- * ({@link java.util.LinkedHashSet}), а не список посещений. Дедупликация истории и
- * переиспользование узла держатся на одном и том же — на равенстве {@link NavRoute}
- * по значениям.
+ * Нюансы истории, которая теперь принадлежит приложению: {@link ObservableList}
+ * записывает каждое посещение, а не множество различных маршрутов. Режим
+ * «один экран на равные данные» — политика вызова, а не свойство рендерера.
  *
  * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
  */
 class NavBackStackTest {
 
-    /** Маршруты уровня: экран без данных и экран с данными. */
+    /** Маршруты уровня: без данных, с данными и с адресом вложенного экрана. */
     sealed interface StackRoute extends NavRoute {
 
         /** Экран без данных. */
@@ -31,159 +31,134 @@ class NavBackStackTest {
 
         /** Экран с данными. */
         record Greeting(String name) implements StackRoute { }
+
+        /** Экран-вкладка с идентификатором. */
+        record Detail(String id) implements StackRoute { }
     }
 
-    /**
-     * Маршрут вне {@code sealed}-иерархии и без {@code equals} по значениям: каждый
-     * его экземпляр равен только себе.
-     */
-    static final class VisitRoute implements NavRoute {
+    /** Родительский узел каждого экрана; тип различает, чей это узел. */
+    static class Screen extends StackPane { }
 
-        final String value;
-
-        VisitRoute(String value) {
-            this.value = value;
-        }
-    }
-
-    /** Экран с данными: данные приходят в конструктор из маршрута. */
-    static class GreetingScreen extends StackPane {
-
-        final String name;
-
-        GreetingScreen(String name) {
-            this.name = name;
-        }
-    }
-
-    private NavHost host;
-    private NavController controller;
-    private final List<GreetingScreen> createdGreetingScreens = new ArrayList<>();
-    private final List<StackPane> createdVisitScreens = new ArrayList<>();
+    private ObservableList<StackRoute> backStack;
+    private final List<Screen> createdScreens = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
-        controller = new NavController();
+        backStack = FXCollections.observableArrayList(new StackRoute.Plain());
     }
 
-    /** Реестр трёх экранов: без данных, с данными и с маршрутом-посещением. */
-    private NavEntry<?>[] entries() {
-        return new NavEntry<?>[]{
-                new NavEntry<StackRoute.Plain>(route -> new StackPane()) { },
-                new NavEntry<StackRoute.Greeting>(route -> {
-                    GreetingScreen screen = new GreetingScreen(route.name());
-                    createdGreetingScreens.add(screen);
-                    return screen;
-                }) { },
-                new NavEntry<VisitRoute>(route -> {
-                    StackPane screen = new StackPane();
-                    createdVisitScreens.add(screen);
-                    return screen;
-                }) { }
+    /** Записи уровня: фабрики считаются созданными, только когда экран показан. */
+    @SuppressWarnings("unchecked")
+    private NavEntry<? extends StackRoute>[] entries() {
+        return new NavEntry[]{
+                new NavEntry<StackRoute.Plain>(route -> createScreen()) { },
+                new NavEntry<StackRoute.Greeting>(route -> createScreen()) { },
+                new NavEntry<StackRoute.Detail>(route -> createScreen()) { }
         };
     }
 
-    /** Экран с данными, созданный для этих данных. */
-    private GreetingScreen greetingScreen(String name) {
-        return createdGreetingScreens.stream()
-                .filter(screen -> screen.name.equals(name))
-                .findFirst()
-                .orElseThrow();
+    /** Созданный узел экрана — по их числу тесты отличают показанные экраны от тех, что стояли в середине истории. */
+    private Screen createScreen() {
+        Screen screen = new Screen();
+        createdScreens.add(screen);
+        return screen;
     }
 
-    /** Узел, показанный сейчас — видимый узел в контейнере ровно один. */
-    private Node shownNode() {
-        return host.getChildren().stream()
-                .filter(Node::isVisible)
-                .findFirst()
-                .orElseThrow();
+    /**
+     * Политика «один экран»: тот же маршрут с равными данными не удлиняет историю.
+     *
+     * <p>Рендерер этого не делает — список мутирует приложение, и решение о режиме
+     * живёт здесь же, в одном шагове вызова.
+     */
+    private static void openSingleTop(ObservableList<StackRoute> backStack, StackRoute navRoute) {
+        if (!backStack.contains(navRoute)) {
+            backStack.addLast(navRoute);
+        }
     }
 
-    @Test
-    void routeEqualityComesFromTheRecordAndNotFromIdentity() {
-        // Правило: равенство маршрутов решает всё — у record-ов оно по значениям, у
-        // класса без equals каждый экземпляр равен только себе.
-        assertEquals(new StackRoute.Plain(), new StackRoute.Plain());
-        assertEquals(new StackRoute.Greeting("Ann"), new StackRoute.Greeting("Ann"));
-        assertNotEquals(new VisitRoute("x"), new VisitRoute("x"));
+    private NavHost<StackRoute> createHost() {
+        return new NavHost<>(backStack, entries());
     }
 
-    @Test
-    void repeatEntryWithEqualRouteDoesNotGrowHistory() {
-        // Правило: повторный вход на маршрут с равными данными историю не удлиняет —
-        // из plain→greeting(Ann)→plain→greeting(Ann) один «назад» возвращается в
-        // plain, а второй уже не меняет ничего.
-        host = NavHost.create(new StackRoute.Plain(), controller, entries());
-        controller.navigateTo(new StackRoute.Greeting("Ann"));
-        controller.navigateTo(new StackRoute.Plain());
-        controller.navigateTo(new StackRoute.Greeting("Ann"));
-
-        controller.navigateBack();
-        assertEquals(new StackRoute.Plain(), controller.getCurrentRoute());
-
-        // Без дедупликации история была бы списком [P,G,P,G], и второй «назад»
-        // снова показал бы greeting.
-        controller.navigateBack();
-        assertEquals(new StackRoute.Plain(), controller.getCurrentRoute());
+    private static Node shownNode(NavHost<StackRoute> host) {
+        return host.getChildren().get(0);
     }
 
     @Test
-    void reenteredRouteMovesToEndSoLastElementIsTheShownScreen() {
-        // Правило: addLast переносит уже присутствующий маршрут в конец, поэтому
-        // getCurrentRoute всегда равен показанному экрану, а «назад» после
-        // plain→greeting(Ann)→plain ведёт в greeting, а не в plain.
-        host = NavHost.create(new StackRoute.Plain(), controller, entries());
-        controller.navigateTo(new StackRoute.Greeting("Ann"));
-        controller.navigateTo(new StackRoute.Plain());
+    void listHistoryRecordsEveryVisit() {
+        // Правило: история — список, а не множество. Три входа с равными данными дают
+        // три записи, и чтобы вернуться на старт, нужно три «назад».
+        NavHost<StackRoute> host = createHost();
+        backStack.addLast(new StackRoute.Greeting("Ann"));
+        backStack.addLast(new StackRoute.Greeting("Ann"));
+        backStack.addLast(new StackRoute.Greeting("Ann"));
 
-        assertEquals(new StackRoute.Plain(), controller.getCurrentRoute());
+        assertEquals(4, backStack.size());
 
-        controller.navigateBack();
-        assertEquals(new StackRoute.Greeting("Ann"), controller.getCurrentRoute());
-        assertSame(greetingScreen("Ann"), shownNode());
+        backStack.removeLast();
+        backStack.removeLast();
+        assertEquals(new StackRoute.Greeting("Ann"), backStack.getLast());
+        assertEquals(4, createdScreens.size());
     }
 
     @Test
-    void sameRouteWithDifferentValuesStacksAndKeepsItsOwnNode() {
-        // Правило: тот же экран с другими данными — другая запись истории и другой
-        // узел: входы стекаются, а «назад» снимает верхний и возвращает узел, который
-        // создавался со своими данными.
-        host = NavHost.create(new StackRoute.Greeting("Ann"), controller, entries());
-        controller.navigateTo(new StackRoute.Greeting("Bob"));
+    void appSideDedupKeepsOneRecordPerValue() {
+        // Правило: value-режим получается одной строкой на стороне вызова — там, где
+        // приложение решает, что повторный вход это тот же экран.
+        NavHost<StackRoute> host = createHost();
+        openSingleTop(backStack, new StackRoute.Greeting("Ann"));
+        openSingleTop(backStack, new StackRoute.Plain());
+        openSingleTop(backStack, new StackRoute.Greeting("Ann"));
 
-        assertEquals(2, createdGreetingScreens.size());
-        assertSame(greetingScreen("Bob"), shownNode());
+        assertEquals(2, backStack.size());
 
-        controller.navigateBack();
-
-        assertEquals(new StackRoute.Greeting("Ann"), controller.getCurrentRoute());
-        assertSame(greetingScreen("Ann"), shownNode());
-        assertEquals(2, host.getChildren().size());
+        backStack.removeLast();
+        assertEquals(new StackRoute.Plain(), backStack.getLast());
+        assertEquals(2, createdScreens.size());
     }
 
     @Test
-    void routeWithoutValueEqualityBecomesAVisitList() {
-        // Нюанс-ловушка: класс маршрута без equals/hashCode по значениям не падает —
-        // история молча вырождается в список посещений, и одинаковые данные в двух
-        // экземплярах закрываются двумя «назад» вместо одного.
-        VisitRoute firstVisit = new VisitRoute("x");
-        VisitRoute secondVisit = new VisitRoute("x");
-        host = NavHost.create(new StackRoute.Plain(), controller, entries());
-        controller.navigateTo(firstVisit);
-        controller.navigateTo(new StackRoute.Plain());
-        controller.navigateTo(secondVisit);
+    void replaceTopKeepsDepthAndShowsANewScreen() {
+        // Правило: замена верхнего элемента (replace) не углубляет историю, но даёт
+        // новый узел — идентичность визита привязана к экземпляру маршрута.
+        NavHost<StackRoute> host = createHost();
+        backStack.addLast(new StackRoute.Greeting("Ann"));
+        Node before = shownNode(host);
 
-        assertEquals(2, createdVisitScreens.size());
+        backStack.set(backStack.size() - 1, new StackRoute.Greeting("Bob"));
 
-        controller.navigateBack();
-        assertEquals(new StackRoute.Plain(), controller.getCurrentRoute());
+        assertEquals(2, backStack.size());
+        assertEquals(new StackRoute.Greeting("Bob"), backStack.getLast());
+        assertNotSame(before, shownNode(host));
+    }
 
-        // С record-маршрутом здесь отступать было бы уже некуда; с VisitRoute второй
-        // «назад» снова показывает visit — и ровно то посещение, с которым входили
-        // первым (первый «назад» снял второе посещение с истории).
-        controller.navigateBack();
-        assertSame(firstVisit, controller.getCurrentRoute());
-        assertSame(createdVisitScreens.get(0), shownNode());
-        assertNotSame(createdVisitScreens.get(0), createdVisitScreens.get(1));
+    @Test
+    void setAllJumpsToStartWithoutTouchingTheMiddle() {
+        // Правило: setAll — это clear плюс addAll одним изменением, поэтому рендерер
+        // видит только новый верхний элемент: узлы середины истории не создаются.
+        NavHost<StackRoute> host = createHost();
+
+        backStack.setAll(new StackRoute.Plain(), new StackRoute.Greeting("Ann"), new StackRoute.Detail("1"));
+
+        assertEquals(3, backStack.size());
+        assertEquals(new StackRoute.Detail("1"), backStack.getLast());
+        assertEquals(2, createdScreens.size());
+        assertSame(createdScreens.get(1), shownNode(host));
+    }
+
+    @Test
+    void mutatingTheMiddleLeavesTheShownScreenAlone() {
+        // Правило: показан ровно последний элемент; удаление из середины историю
+        // укорачивает, а экран не меняет.
+        NavHost<StackRoute> host = createHost();
+        backStack.addLast(new StackRoute.Greeting("Ann"));
+        backStack.addLast(new StackRoute.Detail("1"));
+        Node shown = shownNode(host);
+
+        backStack.remove(1);
+
+        assertSame(shown, shownNode(host));
+        assertEquals(new StackRoute.Detail("1"), backStack.getLast());
+        assertEquals(2, backStack.size());
     }
 }
