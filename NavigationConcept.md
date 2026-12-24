@@ -108,12 +108,16 @@ if (!backStack.contains(route)) {
 * **Правило зависимостей (Clean Architecture):** бизнес-логика и слой представления не должны зависеть от деталей фреймворка (`javafx.*` и `NavHost` не должны проникать во внутренние слои).
 * **Разделение по фичам (Package by Feature):** код группируется по бизнес-возможностям (например, `feature/catalog/`), где рядом лежат экран, ViewModel и интерфейс навигации этого раздела.
 
-В такой архитектуре навигация распределяется между тремя слоями:
+В такой архитектуре навигация распределяется между подключённой библиотекой и тремя слоями приложения:
 
 ```text
-shared/navigation/          Ядро навигации: NavHost, NavRoute, NavEntry
-                            + общие маршруты для переходов между модулями
-                            (зависит только от JavaFX, ничего не знает о фичах)
+by.gdev.navigationfx        Библиотека навигации: NavHost, NavRoute, NavEntry.
+                            Подключается как зависимость проекта; собственных
+                            классов ядра в приложении нет.
+
+shared/navigation/          Общие маршруты: sealed interface уровня и параметры
+                            переходов между модулями.
+                            (зависит от JavaFX и от библиотеки, ничего не знает о фичах)
 
 feature/<x>/
     navigation/             Интерфейс навигации фичи (<x>ScreenNavigation):
@@ -168,7 +172,7 @@ app/di/                     Сборка приложения: реализуе�
 | `backStack.getLast()` | `backStack.lastOrNull()` |
 | `backStack.removeLast()` | `backStack.removeLastOrNull()` |
 
-В отличие от строковых маршрутов (где ошибки путей проявляются только при запуске), здесь тип маршрута указывается один раз — при регистрации `new NavEntry<DetailsRoute>(...) { }`. Список с указанным типом (`ObservableList<RootRoute>`) дополнительно защищает от случайного добавления маршрута из другого уровня навигации на этапе компиляции.
+В отличие от строковых маршрутов (где неверный путь проявляется только в момент перехода во время работы приложения), здесь тип маршрута указывается один раз — при регистрации `new NavEntry<DetailsRoute>(...) { }`. Список с указанным типом (`ObservableList<RootRoute>`) дополнительно защищает от случайного добавления маршрута из другого уровня навигации на этапе компиляции.
 
 ---
 
@@ -212,10 +216,7 @@ NavEntry<RootRoute.Details> detailsEntry(DetailsViewModel viewModel) {
 // app/di — реализация контракта навигации через изменение backStack
 @Provides
 @Singleton
-DetailsScreenNavigation detailsNavigation(
-        RootGraph rootGraph,
-        ObservableList<RootRoute> rootBackStack
-) {
+DetailsScreenNavigation detailsNavigation(ObservableList<RootRoute> rootBackStack) {
     return new DetailsScreenNavigation() {
         @Override
         public void back() {
@@ -248,22 +249,32 @@ rootGraph.attachHost(host);
 
 ---
 
-## 5. Сводка режимов работы со стеком
+## 5. Демонстрация различных вариантов открыть один экран три раза
 
-| Сценарий | Код перехода | История после 3 переходов (старт `[home]`) | Создано узлов | Шагов «назад» до `home` |
+Стартовая история везде одна и та же: `[home]`. Три раза открывается экран заказа `DetailsRoute(3)`.
+
+Библиотека сравнивает маршруты двумя способами, и счёт они дают разный:
+
+* `backStack.contains(route)` сравнивает значения полей — это `equals()` у `record`. От этого сравнения зависит, попадёт маршрут в историю или нет.
+* Кэш экранов внутри `NavHost` сравнивает ссылки на объект — это `IdentityHashMap`. От этого сравнения зависит, показать уже созданный узел или собрать новый.
+
+| Код перехода | Что сравнилось | История после трёх попыток | Новых узлов заказа | Нажатий «назад» до `home` |
 | :--- | :--- | :--- | :---: | :---: |
-| **Обычные посещения** (каждый вход — новый экран) | `backStack.addLast(new DetailsRoute(3))` | `[home, d@1, d@2, d@3]` (размер **4**) | 3 | 3 |
-| **Один экземпляр экрана** (повтор с теми же данными игнорируется) | `if (!backStack.contains(route)) backStack.addLast(route)` | `[home, d(id=3)]` (размер **2**) | 1 | 1 |
-| **Ошибочное дублирование ссылки** | `var r = new DetailsRoute(3);` дважды `addLast(r)` | `[home, d@1, d@1]` (размер **3**) | **1** | 2 (но экран один) |
+| каждый раз `new DetailsRoute(3)` | ссылки разные | `[home, d@1, d@2, d@3]` (размер **4**) | 3 | 3 |
+| `if (!backStack.contains(route)) backStack.addLast(route)` | значения равны, вторая и третья попытка ничего не добавляют | `[home, d(id=3)]` (размер **2**) | 1 | 1 |
+| один объект в трёх позициях: `addLast(r)` три раза | ссылки равны, история растёт, узел один | `[home, r, r, r]` (размер **4**) | 1 | 3, но экран поменяется только на третьем нажатии |
 
-В колонке «Создано узлов» считается только целевой экран. Узел стартового экрана создаётся всегда и в счёт не идёт.
+Третья строка — не режим, а ловушка. Список считает шаги по позициям, кэш — по объектам. Введённые поля, выделение и прокрутка у всех трёх шагов общие. Поэтому переход начинают с нового `new DetailsRoute(3)`.
+
+Соседнее состояние — возврат на старт одним вызовом:
 
 ```text
-addLast x3 (разные экземпляры)     -> size=4, узлов целевого экрана: 3
-contains + addLast x3 (равные)     -> size=2, узлов целевого экрана: 1
-одна ссылка в двух позициях стека  -> size=3, узлов целевого экрана: 1
-setAll(Plain, Greeting, Detail)    -> size=3, узлов целевого экрана: 1 (рендерится только последний)
+backStack.setAll(new HomeRoute(), new GreetingRoute("Ann"), new DetailRoute("1"))
+-> размер 3, собран один узел — для DetailRoute
+   промежуточные маршруты своих экранов не создают
 ```
+
+Первые две строки таблицы закреплены тестами `listHistoryRecordsEveryVisit` и `appSideDedupKeepsOneRecordPerValue`, возврат на старт — тестом `setAllJumpsToStartWithoutTouchingTheMiddle`. Третья строка таблицы тестом не закреплена.
 
 ---
 
@@ -288,4 +299,3 @@ setAll(Plain, Greeting, Detail)    -> size=3, узлов целевого экр
 * [Back stack principles (Android Developers)](https://developer.android.com/guide/navigation/backstack)
 * [The Clean Architecture (Robert C. Martin)](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)
 * [Package by feature, not layer (Philipp Hauer)](https://phauer.com/2020/package-by-feature/)
-* [Демонстрационный проект demonavigation](https://gitlab.gdev.by/ArseniKaratkou/demonavigation)
