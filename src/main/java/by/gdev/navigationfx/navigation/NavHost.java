@@ -15,73 +15,66 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Рендерер одного уровня навигации: показывает узел последнего маршрута истории.
+ * Контейнер-рендерер для одного уровня навигации: отображает UI-узел последнего маршрута из истории.
  * <p>
- * История — <b>ваш</b> список: {@link ObservableList} передаётся в конструктор и
- * остаётся в приложении. {@code addLast} открывает экран, {@code removeLast} —
- * закрывает; отдельных методов навигации и контроллера нет, навигация — это
- * мутация списка.
+ * История переходов ({@link ObservableList}) создаётся и хранится в вашем приложении, а в {@code NavHost}
+ * передаётся как источник данных. У библиотеки нет отдельных методов вроде {@code navigate()} или {@code pop()}:
+ * вы управляете навигацией напрямую через список ({@code addLast}, {@code removeLast}, {@code setAll} и т. д.).
  * <p>
- * Экраны создаются лениво через {@link NavEntry#nodeFactory()} и переиспользуются,
- * пока их маршрут лежит в истории: узел один на <b>экземпляр</b> маршрута, а не на
- * его класс. Поэтому один и тот же объект, добавленный в историю дважды, — это один
- * экран, а два равных по значениям объекта — два экрана со своим состоянием.
+ * Экраны создаются лениво через {@link NavEntry#nodeFactory()} и кэшируются, пока их маршрут лежит в истории.
+ * Кэш привязан к <b>ссылке на конкретный объект</b> маршрута, а не к его классу или {@code equals()}:
+ * <ul>
+ *     <li>Два разных объекта с одинаковыми значениями полей — это два независимых экрана со своим состоянием.</li>
+ *     <li>Один и тот же объект, добавленный в список дважды, ссылается на один и тот же экземпляр экрана.</li>
+ * </ul>
  * <p>
- * Узел выбрасывается из кэша, как только его маршрут уходит из истории: следующий
- * вход соберёт экран заново. Записи без кэша ({@code new NavEntry<HeavyRoute>(false,
- * …)}) пересобираются на каждый показ.
+ * Как только маршрут удаляется из истории, его узел удаляется из кэша. Для записей с отключённым кэшем
+ * ({@code new NavEntry<HeavyRoute>(false, …) { }}) узел создаётся заново при каждом показе.
  * <p>
- * Показан узел единственный ({@link #getChildren() getChildren().setAll(top)}):
- * {@code visible} и {@code managed} хост не трогает и распоряжается тем, что
- * показывает, только составом списка.
+ * В {@link #getChildren()} хоста всегда находится только один активный узел ({@code getChildren().setAll(top)}).
+ * Хост не изменяет свойства {@code visible} и {@code managed} отображаемого экрана.
  * <p>
- * Реестр проверяется на полноту при сборке графа: если маршруты уровня объединены в
- * {@code sealed}-иерархию, отсутствие записи для одного из его экранов — это
- * {@link IllegalStateException} в конструкторе, а не первый вход пользователя.
+ * При создании хост проверяет полноту конфигурации (fail-fast): если маршруты объединены в {@code sealed}-иерархию,
+ * но для одного из экранов не передан {@link NavEntry}, конструктор сразу выбросит {@link IllegalStateException}.
  *
- * @param <R> общий тип маршрутов этого уровня
+ * @param <R> базовый тип маршрутов этого уровня навигации
  */
 public class NavHost<R extends NavRoute> extends StackPane {
 
-    /** Реестр «класс маршрута → его запись». */
+    /** Реестр соответствий «класс маршрута → правило создания экрана». */
     private final Map<Class<? extends NavRoute>, NavEntry<?>> navRegistry = new HashMap<>();
 
-    /** История уровня; принадлежит приложению, здесь только читается. */
+    /** Список истории навигации; принадлежит приложению, хост только подписывается на его изменения. */
     private final ObservableList<? extends R> backStack;
 
     /**
-     * Созданные узлы: «экземпляр маршрута в истории → его {@link Node}».
+     * Кэш созданных экранов: «экземпляр маршрута → его {@link Node}».
      *
-     * <p>{@link IdentityHashMap}, а не обычный {@code Map}: сравнивать нужно именно
-     * ссылки, иначе два равных по значениям маршрута (две формы мастера, две вкладки
-     * одного профиля) покажут один экран с состоянием последнего входа.
+     * <p>Используется {@link IdentityHashMap} для сравнения маршрутов строго по ссылке. Это гарантирует,
+     * что два разных визита на экран с одинаковыми параметрами не перезапишут состояние друг друга.
      */
     private final IdentityHashMap<R, Node> nodeCache = new IdentityHashMap<>();
 
-    /** Слушатель истории; нужен, чтобы перерисоваться на любую мутацию списка. */
+    /** Слушатель изменений списка истории для автоматической перерисовки активного экрана. */
     private final InvalidationListener backStackListener = _ -> render();
 
     /**
-     * Экземпляр маршрута, показанный сейчас.
+     * Ссылка на маршрут, отображаемый в данный момент.
      *
-     * <p>Нужен, чтобы изменение глубже вершины списка не пересобирало экран:
-     * узлы без кэша создаются на каждый показ, и без этого guard-а их трогала бы
-     * любая мутация истории.
+     * <p>Позволяет игнорировать изменения в глубине истории (например, удаление элемента из середины списка),
+     * чтобы не пересоздавать текущий экран (особенно важно для экранов с отключённым кэшем).
      */
     private R currentRoute = null;
 
     /**
-     * Строит реестр, проверяет его на полноту, подписывается на историю и сразу
-     * показывает её последний элемент.
+     * Регистрирует записи экранов, проверяет корректность графа, подписывается на историю
+     * и сразу отображает её последний элемент.
      *
-     * @param backStack     история уровня; её последний элемент — показанный экран,
-     *                      а первый — стартовый
-     * @param navEntryArray записи уровня; по одному классу маршрута — одна запись
-     * @throws IllegalArgumentException если запись {@code null}, если два объявления
-     *                                  смотрят на один класс маршрута или если в
-     *                                  истории уже лежит маршрут без записи
-     * @throws IllegalStateException    если {@code sealed}-иерархия уровня осталась
-     *                                  с экраном без записи
+     * @param backStack     список истории переходов (первый элемент — стартовый экран, последний — текущий)
+     * @param navEntryArray правила создания экранов для всех маршрутов этого уровня
+     * @throws IllegalArgumentException если передана {@code null}-запись, обнаружены дубликаты для одного класса
+     *                                  маршрута или в стартовой истории есть незарегистрированный маршрут
+     * @throws IllegalStateException    если в {@code sealed}-иерархии маршрутов есть экран, для которого не передан {@link NavEntry}
      */
     @SafeVarargs
     public NavHost(
@@ -110,23 +103,20 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Отписывается от истории.
+     * Отписывает {@code NavHost} от обновлений списка {@code backStack}.
      *
-     * <p>Уровень живёт столько же, сколько его история, поэтому обычно это не нужно;
-     * вызывать стоит, если рендерер выбрасывают из графа, а список оставляют.
+     * <p>Вызывайте этот метод, если {@code NavHost} удаляется из интерфейса, а сам список {@code backStack}
+     * продолжает жить в приложении, чтобы избежать утечек памяти.
      */
     public void dispose() {
         backStack.removeListener(backStackListener);
     }
 
     /**
-     * Синхронизирует показ с историей: выбрасывает из кэша узлы маршрутов, которых в
-     * списке уже нет, и показывает узел последнего элемента.
+     * Синхронизирует отображаемый экран с текущим состоянием истории: очищает кэш от удалённых маршрутов
+     * и показывает узел для последнего элемента списка.
      *
-     * <p>Если последний элемент не изменился (изменилась середина истории), показ
-     * не трогается — экран остаётся тем же узлом.
-     *
-     * @throws IllegalArgumentException если для класса верхнего маршрута нет записи
+     * @throws IllegalArgumentException если для класса верхнего маршрута не зарегистрирован {@link NavEntry}
      */
     private void render() {
         nodeCache.keySet().retainAll(routesInHistory());
@@ -152,12 +142,10 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Множество экземпляров маршрутов, которые сейчас лежат в истории.
+     * Возвращает множество ссылок на объекты маршрутов, присутствующие в истории.
      *
-     * <p>Создаётся на {@link IdentityHashMap}, а не берётся из самого списка:
-     * {@code retainAll} спрашивает {@code contains} у переданной коллекции, и обычный
-     * {@code HashSet} или список сравнил бы маршруты по {@code equals} — тогда равный
-     * по значениям, но другой визит удержал бы чужой узел в кэше.
+     * <p>Используется {@link IdentityHashMap}, чтобы метод {@code retainAll} при очистке кэша сравнивал
+     * маршруты строго по ссылке, а не по {@code equals()}.
      */
     private Set<R> routesInHistory() {
         Set<R> alive = Collections.newSetFromMap(new IdentityHashMap<R, Boolean>());
@@ -166,9 +154,9 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Запись реестра для класса маршрута.
+     * Находит запись реестра для класса переданного маршрута.
      *
-     * @throws IllegalArgumentException если такой класс в реестр не вносился
+     * @throws IllegalArgumentException если маршрут не был зарегистрирован в конструкторе
      */
     private NavEntry<?> entryFor(R navRoute) {
         NavEntry<?> navEntry = navRegistry.get(navRoute.getClass());
@@ -181,10 +169,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Создаёт узел маршрута его записью.
-     *
-     * <p>Приведение типа безопасно: запись найдена в реестре по
-     * {@code navRoute.getClass()}, то есть её класс маршрута — тот же самый.
+     * Создаёт UI-узел с помощью фабрики из записи реестра.
      */
     @SuppressWarnings("unchecked")
     private Node buildNode(NavEntry<?> navEntry, R navRoute) {
@@ -192,11 +177,9 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Проверяет при сборке, что каждый маршрут, который уже лежит в истории, имеет
-     * запись реестра: пустой список на экране — ошибка сборки графа, а не состояние,
-     * из которого уровня не выбраться.
+     * Проверяет, что все маршруты, уже находящиеся в стартовой истории, зарегистрированы в реестре.
      *
-     * @throws IllegalArgumentException если в начальной истории есть маршрут без записи
+     * @throws IllegalArgumentException если в начальной истории найден {@code null} или неизвестный маршрут
      */
     private void validateHistory() {
         for (R navRoute : backStack) {
@@ -213,16 +196,10 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Проверяет реестр на полноту ещё до показа: если маршруты уровня объединены в
-     * {@code sealed}-иерархию, для каждого её конечного экрана должна найтись запись.
+     * Проверяет полноту {@code sealed}-иерархии маршрутов: для каждого конечного подкласса должна быть
+     * зарегистрирована своя запись {@link NavEntry}.
      *
-     * <p>Без этого экран не хватает молча — ошибка всплывает при первом входе на
-     * забытый маршрут. С {@code sealed} список экранов известен из
-     * {@link Class#getPermittedSubclasses()}, поэтому забытая запись — ошибка сборки
-     * графа, а не ранний клик пользователя.
-     *
-     * @throws IllegalStateException если для какого-то конечного маршрута
-     *                               {@code sealed}-иерархии записи нет
+     * @throws IllegalStateException если один из экранов {@code sealed}-иерархии забыли зарегистрировать
      */
     private void validateSealedCoverage() {
         findCommonSealedRoot(navRegistry.keySet())
@@ -230,15 +207,14 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Находит ближайший общий {@code sealed}-предок зарегистрированных маршрутов.
+     * Находит ближайшего общего {@code sealed}-предка для всех зарегистрированных классов маршрутов.
      *
-     * <p>Для каждого класса собираются его {@code sealed}-предки от частного к общему,
-     * после чего берётся пересечение: первым в нём окажется самый близкий общий уровень.
-     * Он и проверяется, чтобы вложенный граф не тянул за собой экраны чужого уровня.
+     * <p>Проверка только ближайшего общего предка позволяет вложенным графам навигации проверять
+     * полноту только своих экранов, не затрагивая маршруты внешнего уровня.
      *
-     * @param routeClasses классы маршрутов, для которых в реестре есть записи
-     * @return ближайший общий {@code sealed}-предок или {@link Optional#empty()}, если
-     *         маршруты реализуют {@link NavRoute} напрямую и общей {@code sealed}-ветки нет
+     * @param routeClasses классы зарегистрированных маршрутов
+     * @return ближайший общий {@code sealed}-предок или {@link Optional#empty()}, если маршруты
+     *         реализуют {@link NavRoute} напрямую
      */
     private Optional<Class<?>> findCommonSealedRoot(Set<Class<? extends NavRoute>> routeClasses) {
         Set<Class<?>> commonSealedAncestors = null;
@@ -246,8 +222,6 @@ public class NavHost<R extends NavRoute> extends StackPane {
         for (Class<? extends NavRoute> routeClass : routeClasses) {
             Set<Class<?>> sealedAncestors = collectSealedAncestors(routeClass);
             if (commonSealedAncestors == null) {
-                // LinkedHashSet держит порядок «от частного к общему», поэтому первый
-                // элемент пересечения — и есть ближайший общий уровень.
                 commonSealedAncestors = new LinkedHashSet<>(sealedAncestors);
             } else {
                 commonSealedAncestors.retainAll(sealedAncestors);
@@ -261,16 +235,8 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Собирает {@code sealed}-предки маршрута: superclass-ы в границах
-     * {@link NavRoute} и рекурсивно реализованные интерфейсы той же ветки.
-     *
-     * <p>Сторонние интерфейсы (вроде {@link java.io.Serializable}) не смотрятся: они
-     * к навигации отношения не имеют. Цикл по superclass-ам нужен для маршрутов-классов
-     * с {@code sealed}-базой; у {@code record}-маршрутов непосредственный предок —
-     * {@code java.lang.Record}, так что там работает только обход интерфейсов.
-     *
-     * @param routeClass класс маршрута
-     * @return упорядоченное множество {@code sealed}-типов от ближайшего к дальнему
+     * Собирает всех {@code sealed}-предков маршрута (суперклассы и интерфейсы в иерархии {@link NavRoute})
+     * в порядке от ближайшего к самому дальнему.
      */
     private Set<Class<?>> collectSealedAncestors(Class<? extends NavRoute> routeClass) {
         Set<Class<?>> sealedAncestors = new LinkedHashSet<>();
@@ -288,10 +254,7 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Рекурсивно добавляет {@code sealed}-интерфейсы, которые реализует тип маршрута.
-     *
-     * @param routeType проверяемый класс или интерфейс маршрута
-     * @param collected множество, куда добавляются найденные {@code sealed}-типы
+     * Рекурсивно собирает {@code sealed}-интерфейсы, которые реализует класс или интерфейс маршрута.
      */
     private void collectSealedInterfaces(Class<?> routeType, Set<Class<?>> collected) {
         for (Class<?> interfaceType : routeType.getInterfaces()) {
@@ -307,11 +270,9 @@ public class NavHost<R extends NavRoute> extends StackPane {
     }
 
     /**
-     * Спускается по {@code sealed}-дереву и требует запись на каждый его лист.
+     * Рекурсивно обходит {@code sealed}-иерархию и проверяет наличие записи в реестре для каждого конечного класса.
      *
-     * @param sealedType   проверяемый {@code sealed}-тип — корневой или промежуточный
-     * @param routeClasses классы маршрутов, для которых записи уже есть в реестре
-     * @throws IllegalStateException если конечный маршрут уровня остался без записи
+     * @throws IllegalStateException если для конечного маршрута отсутствует {@link NavEntry}
      */
     private void validateSealedLeaves(Class<?> sealedType, Set<Class<? extends NavRoute>> routeClasses) {
         Class<?>[] permittedSubclasses = sealedType.getPermittedSubclasses();
@@ -321,7 +282,6 @@ public class NavHost<R extends NavRoute> extends StackPane {
 
         for (Class<?> permittedSubclass : permittedSubclasses) {
             if (permittedSubclass.isSealed()) {
-                // Промежуточный уровень экраном не является — проверяем его листья.
                 validateSealedLeaves(permittedSubclass, routeClasses);
             } else if (!routeClasses.contains(permittedSubclass)) {
                 throw new IllegalStateException(

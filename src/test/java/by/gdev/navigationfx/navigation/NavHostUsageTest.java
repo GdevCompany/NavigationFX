@@ -18,50 +18,47 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Как пользоваться рендерером: история как список приложения, открытие и закрытие
- * экрана мутацией списка, узел на экземпляр маршрута, сохранение состояния экрана,
- * независимость двух уровней, отписка и ошибки сборки графа.
+ * Тесты основных сценариев работы {@link NavHost}: управление историей через список приложения,
+ * создание узла на каждый экземпляр маршрута, сохранение состояния при возврате назад,
+ * независимость нескольких графов навигации, освобождение ресурсов и проверка ошибок при старте.
  *
- * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
+ * <p>Проверяемое правило указано в комментарии внутри каждого теста.
  */
 class NavHostUsageTest {
 
-    /** Маршруты уровня: экран без данных и экран с данными. */
+    /** Маршруты основного уровня: экран без данных, экран с данными и экран без кэширования. */
     sealed interface MainRoute extends NavRoute {
 
-        /** Экран без данных. */
+        /** Экран без параметров. */
         record Plain() implements MainRoute { }
 
-        /** Экран с данными. */
+        /** Экран с именем пользователя. */
         record Greeting(String name) implements MainRoute { }
 
-        /** Тяжёлый экран: его запись объявлена без кэша. */
+        /** Тяжёлый экран, для которого отключено кэширование узла. */
         record Heavy() implements MainRoute { }
     }
 
-    /**
-     * Маршрут вне {@code sealed}-иерархии уровня: его список принимает, а записей для
-     * него нет.
-     */
+    /** Маршрут вне {@code sealed}-иерархии основного уровня, не зарегистрированный в реестре. */
     record ForeignRoute() implements NavRoute { }
 
-    /** Второй маршрут вне иерархии — нужен, чтобы показать несвязанность типов. */
+    /** Второй независимый маршрут вне иерархии для проверки несовпадающих записей. */
     record OtherRoute() implements NavRoute { }
 
-    /** Уровень, в котором один экран не внесён в реестр. */
+    /** Тестовый {@code sealed}-уровень, в котором один экран забыли зарегистрировать. */
     sealed interface PartialRoute extends NavRoute {
 
-        /** Экран с записью. */
+        /** Зарегистрированный экран. */
         record One() implements PartialRoute { }
 
-        /** Экран без записи — про него и должен сообщить fail-fast. */
+        /** Незарегистрированный экран, который должна поймать проверка при старте. */
         record Forgotten() implements PartialRoute { }
     }
 
-    /** Экран без данных. */
+    /** Экран без параметров. */
     static class PlainScreen extends StackPane { }
 
-    /** Экран с данными: данные приходят в конструктор из маршрута. */
+    /** Экран с параметрами, переданными из маршрута в конструктор. */
     static class GreetingScreen extends StackPane {
 
         final String name;
@@ -81,8 +78,8 @@ class NavHostUsageTest {
     }
 
     /**
-     * Записи уровня; фабрики запоминают каждый созданный узел, а {@link MainRoute.Heavy}
-     * объявлен без кэша.
+     * Записи реестра уровня: фабрики сохраняют все созданные экраны в списки для проверок,
+     * а для {@link MainRoute.Heavy} кэширование отключено ({@code cacheable = false}).
      */
     @SuppressWarnings("unchecked")
     private NavEntry<? extends MainRoute>[] entries() {
@@ -101,15 +98,15 @@ class NavHostUsageTest {
         };
     }
 
-    /** Узел, показанный сейчас — рендерер держит в children единственный узел. */
+    /** Возвращает единственный активный узел из {@code getChildren()} рендерера. */
     private static Node shownNode(NavHost<?> host) {
         return host.getChildren().get(0);
     }
 
     @Test
     void constructorShowsTheLastRouteOfTheHistory() {
-        // Правило: показанный экран — последний элемент списка на момент сборки;
-        // рендерер рисует его сразу, ещё без окна Scene.
+        // Правило: сразу после создания NavHost отображает последний маршрут из списка,
+        // даже без добавления в окно Scene.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         assertEquals(1, host.getChildren().size());
@@ -119,8 +116,7 @@ class NavHostUsageTest {
 
     @Test
     void addLastOpensANewScreenBuiltFromTheRoute() {
-        // Правило: открытие экрана — это addLast в список приложения; данные входят
-        // в конструктор узла из маршрута.
+        // Правило: вызов addLast открывает новый экран и передаёт ему параметры из маршрута.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         backStack.addLast(new MainRoute.Greeting("Ann"));
@@ -132,8 +128,7 @@ class NavHostUsageTest {
 
     @Test
     void removeLastClosesTheScreenAndShowsThePreviousOne() {
-        // Правило: закрытие экрана — removeLast; показывается предыдущий маршрут
-        // истории со своим узлом.
+        // Правило: вызов removeLast закрывает текущий экран и возвращает предыдущий из истории.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         backStack.addLast(new MainRoute.Greeting("Ann"));
 
@@ -144,8 +139,8 @@ class NavHostUsageTest {
 
     @Test
     void nodeSurvivesWhileItsRouteStaysInHistory() {
-        // Правило: узел живёт, пока его маршрут лежит в истории, — возврат назад
-        // показывает тот же экран с тем же состоянием, а не новый.
+        // Правило: узел хранится в кэше, пока его маршрут остаётся в истории — при возврате
+        // назад отображается тот же экран с сохранённым состоянием.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         MainRoute.Greeting greeting = new MainRoute.Greeting("Ann");
         backStack.addLast(greeting);
@@ -161,8 +156,8 @@ class NavHostUsageTest {
 
     @Test
     void twoEqualRoutesAreTwoScreens() {
-        // Правило: идентичность визита — это экземпляр маршрута. Два равных по
-        // значениям объекта дают два узла с двумя состояниями.
+        // Правило: кэш привязан к ссылке на объект маршрута. Два разных экземпляра
+        // с одинаковыми полями создают два независимых экрана.
         new NavHost<>(backStack, entries());
         backStack.addLast(new MainRoute.Greeting("Ann"));
         backStack.addLast(new MainRoute.Plain());
@@ -173,8 +168,8 @@ class NavHostUsageTest {
 
     @Test
     void sameRouteInstanceTwiceSharesOneNode() {
-        // Правило (ловушка): один и тот же объект в двух позициях истории — один и тот
-        // же узел. Экран уровня открывают новым экземпляром маршрута.
+        // Правило (частая ошибка): одна и та же ссылка на объект маршрута в двух местах истории
+        // ссылается на один и тот же UI-узел. Для нового перехода создавайте новый экземпляр маршрута.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         MainRoute.Greeting shared = new MainRoute.Greeting("Ann");
         backStack.addLast(shared);
@@ -188,8 +183,7 @@ class NavHostUsageTest {
 
     @Test
     void emptyHistoryShowsNothing() {
-        // Правило: пустая история — пустой контейнер; список может опустеть, и это не
-        // ошибка, а состояние «экрана нет».
+        // Правило: очистка истории (clear) очищает экран без выброса исключений.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         backStack.clear();
@@ -199,8 +193,8 @@ class NavHostUsageTest {
 
     @Test
     void hostDoesNotTouchScreenVisibility() {
-        // Правило: рендерер распоряжается составом children, а не visible/managed
-        // показанного узла — экран свободен управлять своей видимостью.
+        // Правило: NavHost управляет только составом getChildren() и не изменяет свойства
+        // visible и managed у самих экранов.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         Node plainNode = shownNode(host);
         plainNode.setVisible(false);
@@ -215,8 +209,8 @@ class NavHostUsageTest {
 
     @Test
     void disposeStopsRendering() {
-        // Правило: отписавшись от истории, рендерер больше не реагирует на её мутации;
-        // сам список при этом живёт своей жизнью.
+        // Правило: после вызова dispose() рендерер отписывается от обновлений списка
+        // и перестаёт реагировать на его изменения.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
 
         host.dispose();
@@ -228,7 +222,7 @@ class NavHostUsageTest {
 
     @Test
     void twoLevelsKeepTheirOwnHistory() {
-        // Правило: сколько списков, столько уровней — мутация одного не трогает другой.
+        // Правило: независимые списки истории и их NavHost работают изолированно друг от друга.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         ObservableList<MainRoute> secondBackStack =
                 FXCollections.observableArrayList(new MainRoute.Greeting("Bob"));
@@ -243,15 +237,14 @@ class NavHostUsageTest {
 
     @Test
     void graphAssemblyErrorsFailLoudly() {
-        // Правило: каждая ошибка сборки графа — своё исключение, а не молчаливое
-        // поведение.
-        // Маршрут в истории без записи реестра.
+        // Правило: ошибки конфигурации обнаруживаются сразу в конструкторе NavHost.
+        // 1. В стартовой истории есть маршрут, для которого не передан NavEntry.
         ObservableList<NavRoute> history = FXCollections.observableArrayList(new ForeignRoute());
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new NavHost<>(history, new NavEntry<OtherRoute>(route -> new StackPane()) { })
         );
-        // Дубликат записи на один класс маршрута.
+        // 2. Для одного класса маршрута передано больше одной записи NavEntry.
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new NavHost<>(
@@ -260,12 +253,12 @@ class NavHostUsageTest {
                         new NavEntry<MainRoute.Plain>(route -> new PlainScreen()) { }
                 )
         );
-        // Null-запись в реестре.
+        // 3. В конструктор передана null-запись.
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new NavHost<>(backStack, null, null)
         );
-        // Null-маршрут в истории.
+        // 4. В стартовом списке истории оказался null.
         ObservableList<MainRoute> historyWithNull = FXCollections.observableArrayList();
         historyWithNull.add(null);
         assertThrows(
@@ -276,9 +269,8 @@ class NavHostUsageTest {
 
     @Test
     void sealedLevelWithAForgottenScreenFailsAtAssembly() {
-        // Правило: список экранов sealed-уровня известен заранее, поэтому отсутствие
-        // записи для одного из них — IllegalStateException при сборке графа, а не
-        // первый клик пользователя.
+        // Правило: если маршруты объединены в sealed interface, конструктор NavHost проверяет
+        // все его реализации и выбрасывает IllegalStateException, если какой-то экран забыли.
         assertThrows(
                 IllegalStateException.class,
                 () -> new NavHost<>(
@@ -287,7 +279,7 @@ class NavHostUsageTest {
                 )
         );
 
-        // Тот же уровень, но с полной росписью, собирается — проверка не мешает.
+        // Когда зарегистрированы все реализации sealed-интерфейса, граф собирается успешно.
         NavHost<PartialRoute> completeHost = new NavHost<>(
                 FXCollections.observableArrayList(new PartialRoute.One()),
                 new NavEntry<PartialRoute.One>(route -> new StackPane()) { },
@@ -299,8 +291,8 @@ class NavHostUsageTest {
 
     @Test
     void screenIsDroppedWhenItsRouteLeavesHistory() {
-        // Правило: кэш узла живёт ровно столько, сколько его маршрут лежит в истории.
-        // Закрыли экран — следующим входом собирается новый, состояние сброшено.
+        // Правило: при удалении маршрута из истории его узел удаляется из кэша;
+        // при повторном открытии создаётся новый экземпляр экрана.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         MainRoute.Greeting greeting = new MainRoute.Greeting("Ann");
         backStack.addLast(greeting);
@@ -316,8 +308,7 @@ class NavHostUsageTest {
 
     @Test
     void uncacheableScreenIsRebuiltOnEveryShow() {
-        // Правило: запись без кэша пересобирает узел на каждый показ — экран не
-        // занимает память, находясь в глубине истории.
+        // Правило: запись с отключённым кэшем (cacheable = false) создаёт экран заново при каждом показе.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         MainRoute.Heavy heavy = new MainRoute.Heavy();
         backStack.addLast(heavy);
@@ -332,8 +323,8 @@ class NavHostUsageTest {
 
     @Test
     void mutationBelowTheTopDoesNotRebuildTheShownScreen() {
-        // Правило: меняется только показанный экран — мутация середины истории не
-        // пересобирает узел, даже если его запись объявлена без кэша.
+        // Правило: удаление элементов из начала или середины истории не пересобирает
+        // текущий отображаемый экран, даже если для него отключено кэширование.
         NavHost<MainRoute> host = new NavHost<>(backStack, entries());
         backStack.addLast(new MainRoute.Greeting("Ann"));
         MainRoute.Heavy heavy = new MainRoute.Heavy();

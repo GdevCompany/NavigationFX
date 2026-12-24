@@ -15,28 +15,29 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * Нюансы истории, которая теперь принадлежит приложению: {@link ObservableList}
- * записывает каждое посещение, а не множество различных маршрутов. Режим
- * «один экран на равные данные» — политика вызова, а не свойство рендерера.
+ * Тесты поведения списка истории ({@link ObservableList}), которым управляет приложение:
+ * список записывает каждое посещение, а не только уникальные маршруты. Режим
+ * «один экземпляр экрана на одинаковые данные» реализуется на стороне вызова,
+ * а не внутри {@link NavHost}.
  *
- * <p>Правило, которое проверяет каждый тест, названо в его комментарии.
+ * <p>Проверяемое правило указано в комментарии внутри каждого теста.
  */
 class NavBackStackTest {
 
-    /** Маршруты уровня: без данных, с данными и с адресом вложенного экрана. */
+    /** Маршруты тестового уровня: без параметров, с именем и с идентификатором вкладки. */
     sealed interface StackRoute extends NavRoute {
 
-        /** Экран без данных. */
+        /** Экран без параметров. */
         record Plain() implements StackRoute { }
 
-        /** Экран с данными. */
+        /** Экран с именем пользователя. */
         record Greeting(String name) implements StackRoute { }
 
-        /** Экран-вкладка с идентификатором. */
+        /** Экран деталей с идентификатором. */
         record Detail(String id) implements StackRoute { }
     }
 
-    /** Родительский узел каждого экрана; тип различает, чей это узел. */
+    /** Базовый контейнер экрана для отслеживания созданных экземпляров UI. */
     static class Screen extends StackPane { }
 
     private ObservableList<StackRoute> backStack;
@@ -47,7 +48,7 @@ class NavBackStackTest {
         backStack = FXCollections.observableArrayList(new StackRoute.Plain());
     }
 
-    /** Записи уровня: фабрики считаются созданными, только когда экран показан. */
+    /** Регистрация экранов уровня: фабрика вызывается только при первом показе маршрута. */
     @SuppressWarnings("unchecked")
     private NavEntry<? extends StackRoute>[] entries() {
         return new NavEntry[]{
@@ -57,7 +58,7 @@ class NavBackStackTest {
         };
     }
 
-    /** Созданный узел экрана — по их числу тесты отличают показанные экраны от тех, что стояли в середине истории. */
+    /** Создаёт и запоминает UI-узел, чтобы в тестах проверять, какие экраны реально были построены. */
     private Screen createScreen() {
         Screen screen = new Screen();
         createdScreens.add(screen);
@@ -65,10 +66,10 @@ class NavBackStackTest {
     }
 
     /**
-     * Политика «один экран»: тот же маршрут с равными данными не удлиняет историю.
+     * Пример политики «один экземпляр экрана»: повторный переход с теми же данными не добавляется в историю.
      *
-     * <p>Рендерер этого не делает — список мутирует приложение, и решение о режиме
-     * живёт здесь же, в одном шагове вызова.
+     * <p>{@link NavHost} не выполняет эту проверку сам — приложением управляет список, поэтому решение
+     * о дедупликации принимается в месте вызова.
      */
     private static void openSingleTop(ObservableList<StackRoute> backStack, StackRoute navRoute) {
         if (!backStack.contains(navRoute)) {
@@ -86,8 +87,8 @@ class NavBackStackTest {
 
     @Test
     void listHistoryRecordsEveryVisit() {
-        // Правило: история — список, а не множество. Три входа с равными данными дают
-        // три записи, и чтобы вернуться на старт, нужно три «назад».
+        // Правило: история — это список, а не множество. Три перехода с одинаковыми данными
+        // добавляют три записи, и для возврата на стартовый экран нужно трижды вызвать removeLast().
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         backStack.addLast(new StackRoute.Greeting("Ann"));
@@ -103,8 +104,8 @@ class NavBackStackTest {
 
     @Test
     void appSideDedupKeepsOneRecordPerValue() {
-        // Правило: value-режим получается одной строкой на стороне вызова — там, где
-        // приложение решает, что повторный вход это тот же экран.
+        // Правило: режим дедупликации по значениям (singleTop) реализуется одной проверкой
+        // на стороне вызова, если приложение не хочет плодить одинаковые экраны.
         NavHost<StackRoute> host = createHost();
         openSingleTop(backStack, new StackRoute.Greeting("Ann"));
         openSingleTop(backStack, new StackRoute.Plain());
@@ -119,8 +120,8 @@ class NavBackStackTest {
 
     @Test
     void replaceTopKeepsDepthAndShowsANewScreen() {
-        // Правило: замена верхнего элемента (replace) не углубляет историю, но даёт
-        // новый узел — идентичность визита привязана к экземпляру маршрута.
+        // Правило: замена верхнего элемента (set) сохраняет глубину истории, но создаёт
+        // новый UI-узел, так как экземпляр маршрута изменился.
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         Node before = shownNode(host);
@@ -134,8 +135,8 @@ class NavBackStackTest {
 
     @Test
     void setAllJumpsToStartWithoutTouchingTheMiddle() {
-        // Правило: setAll — это clear плюс addAll одним изменением, поэтому рендерер
-        // видит только новый верхний элемент: узлы середины истории не создаются.
+        // Правило: setAll заменяет весь список за одну операцию, поэтому рендерер
+        // сразу строит только новый верхний экран, пропуская промежуточные элементы.
         NavHost<StackRoute> host = createHost();
 
         backStack.setAll(new StackRoute.Plain(), new StackRoute.Greeting("Ann"), new StackRoute.Detail("1"));
@@ -148,8 +149,8 @@ class NavBackStackTest {
 
     @Test
     void mutatingTheMiddleLeavesTheShownScreenAlone() {
-        // Правило: показан ровно последний элемент; удаление из середины историю
-        // укорачивает, а экран не меняет.
+        // Правило: отображается всегда последний элемент списка; удаление записи из середины
+        // укорачивает историю, но не затрагивает текущий экран.
         NavHost<StackRoute> host = createHost();
         backStack.addLast(new StackRoute.Greeting("Ann"));
         backStack.addLast(new StackRoute.Detail("1"));
