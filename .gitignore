@@ -34,5 +34,8 @@ build/
 ### VS Code ###
 .vscode/
 
+### Qwen Code session data (temp scripts, pasted tokens) ###
+.qwen/
+
 ### Mac OS ###
 .DS_Store
