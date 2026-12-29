@@ -1,10 +1,11 @@
-target/
-!.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
+### Gradle ###
+.gradle/
+build/
 
 ### IntelliJ IDEA ###
+out/
 .idea/modules.xml
+.idea/gradle.xml
 .idea/jarRepositories.xml
 .idea/compiler.xml
 .idea/encodings.xml
@@ -29,9 +30,6 @@ target/
 /dist/
 /nbdist/
 /.nb-gradle/
-build/
-!**/src/main/**/build/
-!**/src/test/**/build/
 
 ### VS Code ###
 .vscode/
