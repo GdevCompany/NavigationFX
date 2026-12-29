@@ -32,6 +32,44 @@
 
 ---
 
+## Как попробовать
+
+Библиотека не опубликована в центральных репозиториях. Готового артефакта нет ни в Maven Central, ни на GitHub Packages: `pom.xml` не содержит `distributionManagement`, а версия помечена как `2.0-SNAPSHOT`. Используется только артефакт, собранный из исходников и положенный в локальный репозиторий Maven.
+
+**Шаг 1. Соберите библиотеку из исходников**
+
+```cmd
+git clone https://github.com/GdevCompany/NavigationFX.git
+cd NavigationFX
+set "JAVA_HOME=<путь к JDK 24+>" && mvnw.cmd clean install
+```
+
+Нужен JDK 24 или новее. Команда прогоняет тесты и кладёт jar-файл в локальный репозиторий:
+
+```text
+<домашняя папка>\.m2\repository\by\gdev\NavigationFX\2.0-SNAPSHOT\NavigationFX-2.0-SNAPSHOT.jar
+```
+
+**Шаг 2. Подключите зависимость в свой проект**
+
+```xml
+<dependency>
+    <groupId>by.gdev</groupId>
+    <artifactId>NavigationFX</artifactId>
+    <version>2.0-SNAPSHOT</version>
+</dependency>
+```
+
+Отдельного раздела `<repositories>` не требуется: артефакт берётся из локального репозитория. JavaFX приходит вместе с этой зависимостью — `org.openjfx:javafx-controls:17.0.6`.
+
+**Шаг 3. Укажите модуль, если ваш проект модульный**
+
+Имя модуля — `by.gdev.navigationfx`. В `module-info.java` добавьте `requires by.gdev.navigationfx;`. На обычном classpath ничего добавлять не нужно.
+
+Увидеть работу навигации можно на тестах (`src/test/java/by/gdev/navigationfx/navigation/`): они собирают `NavHost` и проверяют историю без окна. Код для своего приложения — в разделе «Быстрый старт».
+
+---
+
 ## Словарь терминов
 
 * **Уровень навигации (Граф)** — независимый экран или вкладка со своей собственной историей переходов и кнопкой «назад» (например, главное окно приложения или отдельный раздел с вложенными страницами).
@@ -282,9 +320,29 @@ history.addLast(new UnknownRoute());
 set "JAVA_HOME=<путь к JDK 24+>" && mvnw.cmd -o clean test
 ```
 
+Флаг `-o` работает, только если JavaFX 17.0.6 уже лежит в локальном репозитории. На свежей машине запускайте команду без `-o`: зависимости скачаются из Maven Central.
+
 Модуль называется `by.gdev.navigationfx` и экспортирует единственный пакет `by.gdev.navigationfx.navigation`. Тесты находятся в том же пакете (без отдельного `module-info.java` для тестов, чтобы корректно работал Maven Surefire) и проверяют создание `NavHost`, работу `backStack`, состав `getChildren()` и кэширование без открытия окна приложения.
 
 > **Важно про юнит-тесты без запуска JavaFX.** Сам класс `NavHost` работает в тестах без запуска графического движка JavaFX, если в качестве экранов использовать базовые контейнеры (`Pane`, `StackPane`). Но если попытаться создать любой контрол из `javafx.scene.control.*` (`Label`, `Button`, `TextField`) без запущенного JavaFX-приложения, JVM выбросит `ExceptionInInitializerError` (причина: `IllegalStateException: Toolkit not initialized`). Поэтому для модульных тестов навигации используйте пустые `Pane`/`StackPane` или библиотеку TestFX.
+
+---
+
+## Вопросы и ошибки
+
+* Репозиторий: <https://github.com/GdevCompany/NavigationFX>
+* Вопросы и сообщения об ошибках заводятся в разделе Issues этого репозитория: <https://github.com/GdevCompany/NavigationFX/issues>
+* Лицензия: Apache License 2.0, файл `LICENSE`
+
+**Что написать в сообщении об ошибке**
+
+* версия библиотеки и версия JavaFX;
+* как объявлены маршруты уровня: одна `sealed interface` или открытая иерархия с `sealedRoutesRequired = false`;
+* фрагмент кода, где создаётся `NavHost`, со всем списком записей `NavEntry`;
+* какие методы вызывались у списка истории и в каком порядке;
+* вывод консоли ошибок (`stderr`) и полное сообщение исключения.
+
+Ошибки показов после создания `NavHost` в вызывающий код не приходят — они видны только в консоли ошибок. Скриншота интерфейса без текста ошибки обычно не хватает.
 
 ---
 
